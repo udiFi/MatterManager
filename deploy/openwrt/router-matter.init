@@ -1,0 +1,39 @@
+#!/bin/sh /etc/rc.common
+# router-matter — procd service for OpenWrt.
+#
+# Install:
+#   /usr/sbin/router-matter
+#   /etc/init.d/router-matter            (this file, mode 0755)
+#   /etc/router-matter/config.json       (created on first start if missing)
+#   /etc/router-matter/matter-sidecar/   (optional, only for Matter bridging)
+#
+# Enable with: /etc/init.d/router-matter enable && /etc/init.d/router-matter start
+
+START=95
+STOP=10
+USE_PROCD=1
+
+PROG=/usr/sbin/router-matter
+CONF=/etc/router-matter/config.json
+
+start_service() {
+	if [ ! -x "$PROG" ]; then
+		logger -t router-matter "binary $PROG is missing"
+		return 1
+	fi
+	mkdir -p /etc/router-matter
+
+	procd_open_instance
+	procd_set_param command "$PROG" run -config "$CONF"
+	# Restart on crash, but give up after 5 tries within an hour.
+	procd_set_param respawn 3600 5 5
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	# Restart when the configuration file is replaced.
+	procd_set_param file "$CONF"
+	procd_close_instance
+}
+
+service_triggers() {
+	procd_add_reload_trigger router-matter
+}

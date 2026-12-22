@@ -1,0 +1,72 @@
+#!/bin/sh
+# router-matter — init script for Keenetic routers with Entware.
+#
+# Install:
+#   /opt/sbin/router-matter
+#   /opt/etc/init.d/S99router-matter          (this file, mode 0755)
+#   /opt/etc/router-matter/config.json        (created on first start if missing)
+#   /opt/etc/router-matter/matter-sidecar/    (optional, only for Matter bridging)
+#
+# The daemon resolves relative sidecar/storage paths against the directory of
+# config.json, so the pairing above works from any working directory.
+
+ENABLED=yes
+PROG=/opt/sbin/router-matter
+CONF=/opt/etc/router-matter/config.json
+PIDFILE=/opt/var/run/router-matter.pid
+LOGFILE=/opt/var/log/router-matter.log
+
+is_running() {
+	[ -f "$PIDFILE" ] || return 1
+	pid=$(cat "$PIDFILE" 2>/dev/null)
+	[ -n "$pid" ] && kill -0 "$pid" 2>/dev/null
+}
+
+start() {
+	[ "$ENABLED" = "yes" ] || return 0
+	if [ ! -x "$PROG" ]; then
+		echo "router-matter: $PROG not found"
+		return 0
+	fi
+	if is_running; then
+		echo "router-matter: already running (pid $(cat "$PIDFILE"))"
+		return 0
+	fi
+	mkdir -p /opt/var/run /opt/var/log /opt/etc/router-matter
+	echo "Starting router-matter"
+	nohup "$PROG" run -config "$CONF" >>"$LOGFILE" 2>&1 &
+	echo $! >"$PIDFILE"
+}
+
+stop() {
+	if is_running; then
+		echo "Stopping router-matter"
+		kill "$(cat "$PIDFILE")" 2>/dev/null
+		for _ in 1 2 3 4 5 6 7 8 9 10; do
+			is_running || break
+			sleep 1
+		done
+		is_running && kill -9 "$(cat "$PIDFILE")" 2>/dev/null
+	fi
+	rm -f "$PIDFILE"
+}
+
+case "$1" in
+start) start ;;
+stop) stop ;;
+restart|reload)
+	stop
+	start
+	;;
+status)
+	if is_running; then
+		echo "router-matter: running (pid $(cat "$PIDFILE"))"
+	else
+		echo "router-matter: stopped"
+	fi
+	;;
+*)
+	echo "usage: $0 {start|stop|restart|status}"
+	exit 1
+	;;
+esac

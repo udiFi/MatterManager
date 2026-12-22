@@ -1,0 +1,6 @@
+# Keep shell scripts, workflows and version file LF even on Windows checkouts.
+*.sh text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+VERSION text eol=lf
+Makefile text eol=lf

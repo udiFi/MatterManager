@@ -1,0 +1,12 @@
+# build output
+/dist/
+/router-matter
+/router-matter.exe
+
+# runtime data
+/data/
+/config/config.json
+*.log
+
+# sidecar dependencies
+/matter-sidecar/node_modules/

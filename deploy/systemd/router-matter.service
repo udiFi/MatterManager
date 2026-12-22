@@ -1,0 +1,24 @@
+[Unit]
+Description=router-matter — router telemetry and Matter bridge
+Documentation=file:/opt/router-matter/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# The whole project (binary, config/, matter-sidecar/) lives in /opt/router-matter.
+WorkingDirectory=/opt/router-matter
+ExecStart=/opt/router-matter/router-matter run -config /opt/router-matter/config/config.json
+Restart=on-failure
+RestartSec=5
+# The daemon reboots/executes router commands on request, so it runs as root.
+User=root
+# Keep the Matter sidecar in the same process group and stop both together.
+KillMode=mixed
+TimeoutStopSec=15
+NoNewPrivileges=no
+ProtectHome=true
+ReadWritePaths=/opt/router-matter /var/log
+
+[Install]
+WantedBy=multi-user.target

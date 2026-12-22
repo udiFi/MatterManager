@@ -1,0 +1,256 @@
+name: Build
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*", "[0-9]*"]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: "Канал сборки (auto: тег -> release, release/* -> rc, иначе dev)"
+        type: choice
+        default: auto
+        options:
+          - auto
+          - dev
+          - rc
+          - release
+      version:
+        description: "Версия или тег для release/rc, либо база для dev (пусто — автоматически)"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  version:
+    name: Version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      channel: ${{ steps.v.outputs.channel }}
+      prerelease: ${{ steps.v.outputs.prerelease }}
+      tag: ${{ steps.v.outputs.tag }}
+      publish: ${{ steps.v.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Resolve and normalize version
+        id: v
+        shell: bash
+        env:
+          INPUT_CHANNEL: ${{ inputs.channel }}
+          INPUT_VERSION: ${{ inputs.version }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          set -euo pipefail
+          ch="${INPUT_CHANNEL:-auto}"
+          args=(--format env --channel "$ch")
+          if [ -n "${INPUT_VERSION:-}" ]; then
+            args+=(--version "$INPUT_VERSION")
+          fi
+          out=$(sh scripts/version.sh "${args[@]}")
+          eval "$out"
+          case "$channel" in
+            dev|rc|release) ;;
+            *) echo "::error::version.sh returned invalid channel: $channel"; exit 1 ;;
+          esac
+
+          publish=false
+          if [ "$channel" = "release" ] || [ "$channel" = "rc" ]; then
+            if [ "$EVENT_NAME" = "push" ] && [ "$REF_TYPE" = "tag" ]; then
+              publish=true
+            elif [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "${INPUT_VERSION:-}" ]; then
+              publish=true
+            elif [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$REF_TYPE" = "tag" ]; then
+              publish=true
+            elif [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+              echo "::error::Для ручного release/rc укажите version или запустите workflow на теге"
+              exit 1
+            fi
+          fi
+          if [ "$publish" = "true" ] && [ -z "$tag" ]; then
+            echo "::error::Не удалось определить тег GitHub Release"
+            exit 1
+          fi
+
+          {
+            echo "version=$version"
+            echo "channel=$channel"
+            echo "prerelease=$prerelease"
+            echo "tag=$tag"
+            echo "publish=$publish"
+          } >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### router-matter build"
+            echo ""
+            echo "| Параметр | Значение |"
+            echo "| --- | --- |"
+            echo "| Версия | \`$version\` |"
+            echo "| Канал | \`$channel\` |"
+            echo "| Prerelease | \`$prerelease\` |"
+            if [ -n "$tag" ]; then echo "| Тег релиза | \`$tag\` |"; fi
+            echo "| Публикация релиза | \`$publish\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "Resolved version: $version (channel=$channel prerelease=$prerelease tag=$tag publish=$publish)"
+
+  checks:
+    name: Checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Shell syntax
+        run: |
+          sh -n scripts/build.sh
+          sh -n scripts/version.sh
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go test
+        run: go test ./... -count=1
+
+      - name: JS syntax
+        run: |
+          for f in matter-sidecar/index.js \
+                   internal/web/public/app.js \
+                   internal/web/public/platform.js \
+                   internal/web/public/theme.js; do
+            node --check "$f"
+          done
+
+  build:
+    name: Build ${{ matrix.target }}
+    needs: [version, checks]
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: "windows-amd64",              runner: "windows-latest", goos: "windows", goarch: "amd64" }
+          - { target: "linux-amd64",                runner: "ubuntu-latest",  goos: "linux",   goarch: "amd64" }
+          - { target: "linux-386",                  runner: "ubuntu-latest",  goos: "linux",   goarch: "386" }
+          - { target: "linux-arm64",                runner: "ubuntu-latest",  goos: "linux",   goarch: "arm64" }
+          - { target: "linux-armv7",                runner: "ubuntu-latest",  goos: "linux",   goarch: "arm",   goarm: "7" }
+          - { target: "linux-armv6",                runner: "ubuntu-latest",  goos: "linux",   goarch: "arm",   goarm: "6" }
+          - { target: "linux-armv5",                runner: "ubuntu-latest",  goos: "linux",   goarch: "arm",   goarm: "5" }
+          - { target: "linux-mipsle-softfloat",     runner: "ubuntu-latest",  goos: "linux",   goarch: "mipsle", gomips: "softfloat" }
+          - { target: "linux-mips-softfloat",       runner: "ubuntu-latest",  goos: "linux",   goarch: "mips",   gomips: "softfloat" }
+          - { target: "linux-mips64le",             runner: "ubuntu-latest",  goos: "linux",   goarch: "mips64le" }
+          - { target: "linux-mips64",               runner: "ubuntu-latest",  goos: "linux",   goarch: "mips64" }
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build binary
+        shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          TARGET: ${{ matrix.target }}
+          T_GOOS: ${{ matrix.goos }}
+          T_GOARCH: ${{ matrix.goarch }}
+          T_GOARM: ${{ matrix.goarm }}
+          T_GOMIPS: ${{ matrix.gomips }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          unset GOARM GOMIPS
+          if [ -n "${T_GOARM:-}" ]; then export GOARM="$T_GOARM"; fi
+          if [ -n "${T_GOMIPS:-}" ]; then export GOMIPS="$T_GOMIPS"; fi
+          out="dist/router-matter-${TARGET}"
+          if [ "$T_GOOS" = "windows" ]; then
+            out="${out}.exe"
+          fi
+          CGO_ENABLED=0 GOOS="$T_GOOS" GOARCH="$T_GOARCH" \
+            go build -trimpath -ldflags "-s -w -X router-matter/internal/app.Version=${VERSION}" \
+            -o "$out" ./cmd/router-matter
+          ls -l "$out"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: router-matter-${{ matrix.target }}-${{ needs.version.outputs.version }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: GitHub Release
+    needs: [version, build]
+    if: needs.version.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: router-matter-*
+          path: dist
+          merge-multiple: true
+
+      - name: Build SHA256SUMS
+        shell: bash
+        run: |
+          set -euo pipefail
+          ls -l dist
+          cd dist
+          shopt -s nullglob
+          files=(router-matter-*)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "::error::No build artifacts downloaded"
+            exit 1
+          fi
+          sha256sum "${files[@]}" | sort -k2 > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Publish release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.version.outputs.tag }}
+          VERSION: ${{ needs.version.outputs.version }}
+          PRERELEASE: ${{ needs.version.outputs.prerelease }}
+          TARGET_SHA: ${{ github.sha }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          set -euo pipefail
+          title="router-matter ${VERSION}"
+          target_args=()
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$REF_TYPE" != "tag" ]; then
+            target_args+=(--target "$TARGET_SHA")
+          fi
+          pre_args=()
+          if [ "$PRERELEASE" = "true" ]; then
+            pre_args+=(--prerelease)
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "$title" "${pre_args[@]}"
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --title "$title" --generate-notes "${target_args[@]}" "${pre_args[@]}"
+          fi
+          echo "Published GitHub release $TAG ($VERSION)" >> "$GITHUB_STEP_SUMMARY"
