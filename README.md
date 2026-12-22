@@ -1,75 +1,78 @@
 # router-matter
 
-Мост между роутером и экосистемой **Matter**: демон собирает состояние OpenWrt
-или Keenetic, отдаёт его в веб-панель, выполняет действия по кнопкам/фильтрам и —
-при желании — публикует датчики и переключатели как стандартные Matter-устройства.
+A bridge between the router and the **Matter** ecosystem: the daemon collects
+OpenWrt or Keenetic state, exposes it in a web panel, runs actions triggered by
+buttons/filters and — optionally — publishes sensors and switches as standard
+Matter devices.
 
-Всё ядро — один статический бинарник на Go (6.4 МБ для ARM, 7.3 МБ для MIPS,
-без внешних зависимостей). Matter
-вынесен в необязательный sidecar на Node.js + [matter.js](https://github.com/matter-js/matter.js):
-так решение остаётся лёгким там, где Matter не нужен, и честно совместимым там,
-где нужен.
+The whole core is a single static Go binary (6.4 MB for ARM, 7.3 MB for MIPS,
+with no external dependencies). Matter is moved into an optional Node.js sidecar
+built on [matter.js](https://github.com/matter-js/matter.js): this keeps the
+solution lightweight where Matter is not needed and genuinely compatible where
+it is.
 
-Поверх моста работает **платформа управления Matter Hub** из 14 подсистем:
-Matter Core/Bridge/Controller, Device Manager, HTTP Engine, Sensor Engine,
-Relay Engine, Automation Engine, Network Manager, Security Manager,
-Diagnostics, Backup Manager, Plugin System, REST API и WebSocket. Комнаты,
-метаданные, шаблоны, автоматизации, группы реле, плагины и API-ключи хранятся
-отдельно в `data/platform.json`, поэтому формат `config/config.json` и
-`PUT /api/config` остаются обратно совместимыми. Полное описание API, ролей и
-форматов — в [docs/API.md](docs/API.md), план и результаты — в
+On top of the bridge runs a **Matter Hub management platform** made of 14
+subsystems: Matter Core/Bridge/Controller, Device Manager, HTTP Engine, Sensor
+Engine, Relay Engine, Automation Engine, Network Manager, Security Manager,
+Diagnostics, Backup Manager, Plugin System, REST API and WebSocket. Rooms,
+metadata, templates, automations, relay groups, plugins and API keys are stored
+separately in `data/platform.json`, so the `config/config.json` format and
+`PUT /api/config` remain backward compatible. The full API, roles and formats
+are documented in [docs/API.md](docs/API.md); the plan and results are in
 [docs/PLATFORM_PLAN.md](docs/PLATFORM_PLAN.md).
 
 ```
 ┌─────────────┐   RCI / ubus / proc    ┌─────────────────────────────┐
 │  OpenWrt    │◀──────────────────────▶│  router-matter (Go)         │
-│  Keenetic   │                        │  коллектор → state topics   │
-└─────────────┘                        │  фильтры → действия         │
-                                       │  веб-панель :8787           │
+│  Keenetic   │                        │  collector → state topics   │
+└─────────────┘                        │  filters → actions          │
+                                       │  web panel :8787            │
                                        │  REST / SSE / WebSocket     │
-                                       │  платформа data/platform.*  │
+                                       │  platform data/platform.*   │
                                        └──────────┬──────────────────┘
                                                   │ loopback + Bearer token
                                        ┌──────────▼──────────────────┐
                                        │  matter-sidecar (Node.js)   │
                                        │  bridge + controller :5540  │
-                                       │  контроль :8790, QR/код     │
+                                       │  control :8790, QR/code     │
                                        └─────────────────────────────┘
 ```
 
-## Возможности
+## Features
 
-- **Сбор данных** без внешних зависимостей: Keenetic RCI (`http://localhost:79`),
-  OpenWrt `ubus`/`iwinfo`/sysfs, универсальный `/proc` для любого Linux.
-- **Внешние устройства**: HTTP-опрос и разбор JSON или текста (`\n`, `\t`,
-  пробел, свой разделитель); один ответ — несколько датчиков и состояние реле,
-  HTTP-управление реле/розетками и публикация в Matter.
-- **Единое хранилище тем** (`router.wan.up`, `router.system.temperature_c`,
-  `router.clients.count`, `router.wifi.guest_enabled`, …) с историей для графиков.
-- **Фильтры**: условия по темам, удержание (`forMs`), пауза (`cooldownMs`),
-  последовательности шагов.
-- **Действия**: shell, HTTP-запрос, `ubus call`, Keenetic RCI, последовательность.
-- **Кнопки** в панели и как momentary-устройства в Matter.
-- **Веб-панель** на отдельном порту: тёмная тема, живое обновление по SSE,
-  графики, редактор JSON, смена пароля, QR сопряжения Matter.
-- **Matter bridge**: датчики температуры/влажности/давления/освещённости,
-  контакт, розетка/переключатель, кнопки; **Matter Controller** — discovery,
-  commission и decommission узлов через `ServerNode.peers` (IP/mDNS, PASE/CASE).
-- **Платформа управления**: обзор 14 подсистем, комнаты и метаданные устройств,
-  шаблоны, калибровка сенсоров и история с агрегатами, реле и группы реле,
-  автоматизации (состояния и расписание), HTTP Engine с очередями, сетевые
-  сведения, диагностика и самотест, резервные копии с SHA-256 и
-  восстановлением, внешние плагины.
-- **Безопасность платформы**: роли `viewer` / `operator` / `admin`, API-ключи
-  `rmk_...` (хранится только SHA-256), журнал событий безопасности.
+- **Data collection** without external dependencies: Keenetic RCI
+  (`http://localhost:79`), OpenWrt `ubus`/`iwinfo`/sysfs, and generic `/proc`
+  for any Linux.
+- **External devices**: HTTP polling and JSON or text parsing (`\n`, `\t`,
+  space, custom delimiter); one response can provide multiple sensors and relay
+  state, HTTP control of relays/outlets, and Matter publishing.
+- **Unified topic store** (`router.wan.up`, `router.system.temperature_c`,
+  `router.clients.count`, `router.wifi.guest_enabled`, …) with history for
+  charts.
+- **Filters**: topic conditions, hold time (`forMs`), cooldown (`cooldownMs`),
+  and step sequences.
+- **Actions**: shell, HTTP request, `ubus call`, Keenetic RCI, sequence.
+- **Buttons** in the panel and as momentary Matter devices.
+- **Web panel** on a separate port: dark theme, live updates over SSE, charts,
+  JSON editor, password change, Matter pairing QR.
+- **Matter bridge**: temperature/humidity/pressure/illuminance sensors, contact
+  sensor, outlet/switch, buttons; **Matter Controller** — discovery, commission
+  and decommission of nodes via `ServerNode.peers` (IP/mDNS, PASE/CASE).
+- **Management platform**: overview of 14 subsystems, rooms and device
+  metadata, templates, sensor calibration and history with aggregates, relays
+  and relay groups, automations (state and schedule), HTTP Engine with queues,
+  network information, diagnostics and self-test, backups with SHA-256 and
+  restore, and external plugins.
+- **Platform security**: `viewer` / `operator` / `admin` roles, `rmk_...` API
+  keys (only SHA-256 is stored), security event log.
 - **API**: REST `/api/platform/*`, WebSocket `/api/ws`, SSE `/api/events`;
-  token-режим входа с `X-Auth-Token` и `?token=`.
-- **Кроссплатформенность**: MIPS, ARM, ARM64, x86 — статическая сборка под
-  OpenWrt (musl) и Entware.
+  token login mode with `X-Auth-Token` and `?token=`.
+- **Cross-platform**: MIPS, ARM, ARM64, x86 — static builds for OpenWrt (musl)
+  and Entware.
 
-## Быстрый старт
+## Quick start
 
-Нужен Go 1.22+ (для сборки) и Node.js 20+ (только если включаете Matter).
+You need Go 1.22+ (to build) and Node.js 20+ (only if you enable Matter).
 
 ```sh
 git clone <repo> router-matter && cd router-matter
@@ -77,64 +80,68 @@ go build -trimpath -o router-matter ./cmd/router-matter
 ./router-matter run
 ```
 
-Или запустите готовый файл:
+Or run a ready-made binary:
 
-- **Windows** — двойной щелчок по `start-server.cmd` (рядом должен быть
-  `router-matter.exe`; если его нет, а Go установлен, скрипт соберёт сам);
+- **Windows** — double-click `start-server.cmd` (the `router-matter.exe` binary
+  must be next to it; if it is missing and Go is installed, the script builds it
+  automatically);
 - **Linux / OpenWrt / Keenetic** — `chmod +x start-server.sh && ./start-server.sh`
-  (рядом положите `router-matter` или `router-matter-linux-*` из `dist/`).
+  (place `router-matter` or `router-matter-linux-*` from `dist/` next to it).
 
-Оба скрипта запускают демон в текущем окне и принимают необязательный путь к
-конфигу: `start-server.cmd D:\router\config.json` или
+Both scripts run the daemon in the current window and accept an optional config
+path: `start-server.cmd D:\router\config.json` or
 `./start-server.sh /etc/router-matter/config.json`.
 
-Первый запуск создаёт `config/config.json` (права 0600). Откройте панель
-**http://localhost:8787** — при первом заходе она предложит придумать пароль
-администратора (логин по умолчанию `admin`, его можно изменить; пароль — не
-короче 8 символов). Позже пароль меняется в «Настройки → Смена пароля»; если
-удалить `web.auth.passwordHash` из конфига и перезапустить сервис, панель снова
-попросит создать пароль.
+The first launch creates `config/config.json` (mode 0600). Open the panel at
+**http://localhost:8787** — on the first visit it asks you to create an
+administrator password (the default username is `admin`, which can be changed;
+the password must be at least 8 characters). Later the password can be changed
+in "Settings → Change password"; if you remove `web.auth.passwordHash` from the
+config and restart the service, the panel will ask you to create a password
+again.
 
-Оформление переключается в «Настройки → Оформление»: тёмная, светлая и
-промежуточная «Сумерки». Выбор запоминается в браузере; быстрая кнопка с луной
-или солнцем — внизу боковой панели.
+The theme is switched in "Settings → Appearance": Dark, Light and the
+intermediate Dim theme. The choice is remembered in the browser; a quick
+moon/sun toggle is available at the bottom of the sidebar.
 
-Поддерживаются три режима входа (`web.auth.mode`): `password` (пароль
-администратора и HttpOnly-cookie `rm_session`), `token` (мастер-токен
-`web.auth.token`; панель хранит его в `sessionStorage["rm-auth-token"]` и
-передаёт в `X-Auth-Token`, а для SSE/WebSocket — в `?token=`) и `none` (без
-входа для доверенной локальной сети). В `token`-режиме на экране входа
-вводится мастер-токен; в `none` токен не хранится. Подробности — в
-[docs/API.md](docs/API.md).
+Three login modes are supported (`web.auth.mode`): `password` (administrator
+password and an HttpOnly `rm_session` cookie), `token` (master token
+`web.auth.token`; the panel stores it in `sessionStorage["rm-auth-token"]` and
+sends it in `X-Auth-Token`, and in `?token=` for SSE/WebSocket) and `none` (no
+login for a trusted local network). In `token` mode the login screen asks for
+the master token; in `none` mode the token is not stored. See
+[docs/API.md](docs/API.md) for details.
 
-Matter включается отдельно:
+Matter is enabled separately:
 
 ```sh
 cd matter-sidecar && npm install --omit=dev
 ```
 
-Нужен Node.js 20 или новее. Каталог `node_modules` не входит в `dist/` —
-зависимости ставятся один раз на роутере (на Entware: `opkg install node npm`).
-В конфиге `matter.enabled: true`, `matter.mode: "sidecar"`. Пути `sidecarDir` и
-`storagePath` относительны каталогу `config.json`, поэтому при стандартной
-раскладке (`config/config.json` + `matter-sidecar/` рядом) ничего менять не надо.
-Без Node.js демон работает, `matter.enabled: false` просто отключает мост.
+Node.js 20 or newer is required. The `node_modules` directory is not included
+in `dist/` — dependencies are installed once on the router (on Entware:
+`opkg install node npm`). In the config use `matter.enabled: true` and
+`matter.mode: "sidecar"`. The `sidecarDir` and `storagePath` paths are relative
+to the `config.json` directory, so with the standard layout
+(`config/config.json` + `matter-sidecar/` next to it) nothing needs to be
+changed. The daemon works without Node.js; `matter.enabled: false` simply
+disables the bridge.
 
-Если sidecar раньше падал с `exit status 1`, проверьте, что зависимости
-установлены: при их отсутствии демон теперь пишет одну понятную ошибку
-(`dependencies are not installed ... npm install --omit=dev`) и не уходит в
-бесконечный перезапуск. После установки нажмите «Перезапустить мост» на
-вкладке Matter.
+If the sidecar previously crashed with `exit status 1`, check that the
+dependencies are installed: when they are missing, the daemon now reports one
+clear error (`dependencies are not installed ... npm install --omit=dev`)
+instead of restarting endlessly. After installing, click "Restart bridge" on
+the Matter tab.
 
-## Установка на OpenWrt
+## Installing on OpenWrt
 
-1. Скопируйте подходящий бинарник из `dist/` (или соберите `make cross`):
+1. Copy the matching binary from `dist/` (or build it with `make cross`):
 
-   | Платформа | Файл |
+   | Platform | File |
    | --- | --- |
-   | MIPS32 LE без FPU (большинство Keenetic, многие TP-Link) | `router-matter-linux-mipsle-softfloat` |
+   | MIPS32 LE without FPU (most Keenetic, many TP-Link) | `router-matter-linux-mipsle-softfloat` |
    | MIPS32 BE | `router-matter-linux-mips-softfloat` |
-   | ARMv7 (большинство современных роутеров) | `router-matter-linux-armv7` |
+   | ARMv7 (most modern routers) | `router-matter-linux-armv7` |
    | ARMv6 / ARMv5 | `router-matter-linux-armv6` / `-armv5` |
    | ARM64 | `router-matter-linux-arm64` |
    | x86_64 / i386 | `router-matter-linux-amd64` / `-386` |
@@ -144,50 +151,52 @@ cd matter-sidecar && npm install --omit=dev
    ssh root@192.168.1.1 chmod +x /usr/sbin/router-matter
    ```
 
-2. Init-скрипт:
+2. Init script:
 
    ```sh
    scp deploy/openwrt/router-matter.init root@192.168.1.1:/etc/init.d/router-matter
    ssh root@192.168.1.1 'chmod +x /etc/init.d/router-matter && /etc/init.d/router-matter enable && /etc/init.d/router-matter start'
    ```
 
-3. Готово: `http://192.168.1.1:8787`, конфиг — `/etc/router-matter/config.json`.
-   При первом заходе панель попросит создать пароль администратора.
+3. Done: `http://192.168.1.1:8787`, config at `/etc/router-matter/config.json`.
+   On the first visit the panel asks you to create an administrator password.
 
-Для Matter дополнительно скопируйте `matter-sidecar/` (без `node_modules`) в
-`/etc/router-matter/matter-sidecar`, установите Node.js и выполните там
-`npm install --omit=dev`. Пути в конфиге лучше задать абсолютными:
+For Matter, additionally copy `matter-sidecar/` (without `node_modules`) to
+`/etc/router-matter/matter-sidecar`, install Node.js and run
+`npm install --omit=dev` there. It is best to use absolute paths in the config:
 
 ```json
 "matter": { "sidecarDir": "/etc/router-matter/matter-sidecar", "storagePath": "/etc/router-matter/data" }
 ```
 
-Node.js на роутере с 128 МБ RAM — компромисс: sidecar обычно занимает
-80–150 МБ. Если памяти мало, оставьте Matter выключенным или запустите sidecar
-на другом компьютере в той же сети, указав в `RM_API` адрес роутера.
+Node.js on a router with 128 MB of RAM is a trade-off: the sidecar usually
+takes 80–150 MB. If memory is tight, leave Matter disabled or run the sidecar on
+another computer in the same network, pointing `RM_API` at the router address.
 
-Порты: `8787/tcp` — панель, `5540/tcp+udp` — Matter, `5353/udp` — mDNS.
-Для сопряжения нужен IPv6 на LAN-интерфейсе (link-local адреса) и одна
-L2-сеть с телефоном/хабом.
+Ports: `8787/tcp` — panel, `5540/tcp+udp` — Matter, `5353/udp` — mDNS. Pairing
+requires IPv6 on the LAN interface (link-local addresses) and one L2 network
+shared with the phone/hub.
 
-## Установка на Keenetic (Entware)
+## Installing on Keenetic (Entware)
 
 ```sh
-opkg install node 2>/dev/null   # только если нужен Matter
+opkg install node 2>/dev/null   # only if Matter is needed
 scp dist/router-matter-linux-mipsle-softfloat root@192.168.1.1:/opt/sbin/router-matter
 scp deploy/entware/S99router-matter root@192.168.1.1:/opt/etc/init.d/
 ssh root@192.168.1.1 'chmod +x /opt/sbin/router-matter /opt/etc/init.d/S99router-matter && /opt/etc/init.d/S99router-matter start'
 ```
 
-Конфиг: `/opt/etc/router-matter/config.json`, лог:
-`/opt/var/log/router-matter.log`, панель: `http://192.168.1.1:8787`.
-Пароль к RCI (`router.keenetic.username/password`) — та же учётная запись, что
-для веб-интерфейса Keenetic; без неё доступны только локальные sysfs/proc данные.
+Config: `/opt/etc/router-matter/config.json`, log:
+`/opt/var/log/router-matter.log`, panel: `http://192.168.1.1:8787`.
+The RCI credentials (`router.keenetic.username/password`) are the same account
+used for the Keenetic web interface; without them only local sysfs/proc data is
+available.
 
-Для Matter скопируйте sidecar в `/opt/etc/router-matter/matter-sidecar` и
-поставьте зависимости: `cd /opt/etc/router-matter/matter-sidecar && npm install --omit=dev`.
+For Matter, copy the sidecar to `/opt/etc/router-matter/matter-sidecar` and
+install the dependencies:
+`cd /opt/etc/router-matter/matter-sidecar && npm install --omit=dev`.
 
-## systemd (обычный Linux)
+## systemd (regular Linux)
 
 ```sh
 sudo mkdir -p /opt/router-matter
@@ -196,30 +205,31 @@ sudo cp deploy/systemd/router-matter.service /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now router-matter
 ```
 
-## Конфигурация
+## Configuration
 
-Файл — JSON. Панель хранит тот же документ; секреты (`passwordHash`, `token`,
-пароли) в API маскируются как `***` и при сохранении не затираются.
+The file is JSON. The panel stores the same document; secrets (`passwordHash`,
+`token`, passwords) are masked as `***` in the API and are not overwritten when
+saving.
 
-### Верхний уровень
+### Top level
 
-| Ключ | Значения | Назначение |
+| Key | Values | Purpose |
 | --- | --- | --- |
-| `logLevel` | `debug` `info` `warn` `error` | уровень логов |
-| `router.platform` | `auto` `openwrt` `keenetic` `generic` | способ сбора |
-| `router.pollIntervalSec` | число | период опроса |
-| `router.fetchClients` | bool | собирать список клиентов |
+| `logLevel` | `debug` `info` `warn` `error` | log level |
+| `router.platform` | `auto` `openwrt` `keenetic` `generic` | collection method |
+| `router.pollIntervalSec` | number | polling interval |
+| `router.fetchClients` | bool | collect the client list |
 | `router.keenetic.url/username/password/timeoutSec` | | RCI |
-| `router.openwrt.ubus/iwinfo/thermalZone` | | источники OpenWrt |
-| `web.host/port` | | адрес панели |
-| `web.auth.mode` | `password` `token` `none` | вход |
-| `web.actionsEnabled` | bool | разрешить действия из панели |
-| `web.allowRemoteConfig` | bool | менять конфиг не с loopback |
-| `matter.enabled/mode` | `sidecar` | включить мост |
-| `matter.passcode/discriminator` | 1…99999998 / 0…4095 | сопряжение |
-| `matter.port/controlPort` | 5540 / 8790 | Matter / локальное управление |
+| `router.openwrt.ubus/iwinfo/thermalZone` | | OpenWrt sources |
+| `web.host/port` | | panel address |
+| `web.auth.mode` | `password` `token` `none` | login |
+| `web.actionsEnabled` | bool | allow actions from the panel |
+| `web.allowRemoteConfig` | bool | allow config changes from non-loopback |
+| `matter.enabled/mode` | `sidecar` | enable the bridge |
+| `matter.passcode/discriminator` | 1…99999998 / 0…4095 | pairing |
+| `matter.port/controlPort` | 5540 / 8790 | Matter / local control |
 
-### Датчики → Matter
+### Sensors → Matter
 
 ```json
 {
@@ -235,13 +245,14 @@ sudo systemctl daemon-reload && sudo systemctl enable --now router-matter
 }
 ```
 
-Типы: `temperature`, `humidity`, `pressure`, `illuminance`, `contact`, `switch`,
-`outlet`, `number` (`number` отображается только в панели). `write` превращает
-запись/команду Matter в действие (`{"action": "guest_wifi"}`) или в команду
-реле внешнего устройства (`{"device": "shelly", "control": "relay0"}`); для
-`switch`/`outlet` — включение и выключение.
+Types: `temperature`, `humidity`, `pressure`, `illuminance`, `contact`,
+`switch`, `outlet`, `number` (`number` is shown only in the panel). `write`
+turns a Matter write/command into an action (`{"action": "guest_wifi"}`) or into
+a command for an external device relay
+(`{"device": "shelly", "control": "relay0"}`); for `switch`/`outlet` it means
+on and off.
 
-### Кнопки
+### Buttons
 
 ```json
 {
@@ -255,10 +266,10 @@ sudo systemctl daemon-reload && sudo systemctl enable --now router-matter
 }
 ```
 
-`exposeToMatter` публикует кнопку как momentary OnOff-устройство: нажатие в
-Matter запускает действие, через 800 мс состояние возвращается в «выключено».
+`exposeToMatter` publishes the button as a momentary OnOff device: pressing it
+in Matter runs the action, and after 800 ms the state returns to "off".
 
-### Фильтры
+### Filters
 
 ```json
 {
@@ -275,12 +286,12 @@ Matter запускает действие, через 800 мс состояни
 }
 ```
 
-Операторы: `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `contains`, `regex`, `exists`,
-`changed`. Условие может быть деревом `all` / `any`. Шаг `http` отправляет
-запрос напрямую, `set` пишет в хранилище, `action` вызывает действие из
+Operators: `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `contains`, `regex`, `exists`,
+`changed`. A condition can be an `all` / `any` tree. An `http` step sends a
+request directly, `set` writes to the store, and `action` invokes an action from
 `actions`.
 
-### Действия
+### Actions
 
 ```json
 {
@@ -294,61 +305,62 @@ Matter запускает действие, через 800 мс состояни
 }
 ```
 
-`command` — строка (через `sh -c`) или argv-массив. `timeoutMs`, `env`,
-`enabled`, `cliOnly` (недоступно из веб-панели) поддерживаются. В строках
-доступны шаблоны: `{{value}}`, `{{prev}}`, `{{topic}}`, `{{params.x}}`,
-`{{router.system.temperature_c}}`, `{{now}}`, `{{iso}}` и фильтры `json`,
+`command` is a string (run through `sh -c`) or an argv array. `timeoutMs`, `env`,
+`enabled`, and `cliOnly` (not available from the web panel) are supported.
+Strings support templates: `{{value}}`, `{{prev}}`, `{{topic}}`, `{{params.x}}`,
+`{{router.system.temperature_c}}`, `{{now}}`, `{{iso}}` and the filters `json`,
 `bool01`, `bool10`, `not`, `upper`, `lower`, `urlencode`, `shellquote`,
 `default:text`, `round:N`, `scale:N`, `int`.
 
-## Внешние устройства (HTTP)
+## External devices (HTTP)
 
-`router-matter` — не только мост для роутера, но и маленький хаб: можно завести
-свои устройства, которые опрашиваются по HTTP, превратить ответ в датчики и
-управлять реле/розетками. Каждый датчик пишется в тему
-`router.ext.<device>.<sensor>`, состояние реле — в `router.ext.<device>.<control>`
-(или в свою `topic`); всё это при желании публикуется в Matter через `endpoints`.
+`router-matter` is not only a router bridge but also a small hub: you can add
+your own devices that are polled over HTTP, turn responses into sensors, and
+control relays/outlets. Each sensor is written to the topic
+`router.ext.<device>.<sensor>`, and relay state goes to
+`router.ext.<device>.<control>` (or a custom `topic`); all of this can be
+published to Matter through `endpoints`.
 
 ```json
 "devices": [
   {
     "id": "garage",
-    "name": "Датчик в гараже",
+    "name": "Garage sensor",
     "url": "http://192.168.1.50/api/status",
     "method": "GET",
     "intervalSec": 30,
     "timeoutSec": 5,
     "headers": { "Authorization": "Bearer <token>" },
     "sensors": [
-      { "id": "temp", "name": "Температура", "type": "temperature", "unit": "°C",
+      { "id": "temp", "name": "Temperature", "type": "temperature", "unit": "°C",
         "format": "json", "path": "data.sensors[0].value", "fractionDigits": 1 },
-      { "id": "hum", "name": "Влажность", "type": "humidity", "unit": "%",
+      { "id": "hum", "name": "Humidity", "type": "humidity", "unit": "%",
         "format": "json", "path": "data.humidity" }
     ]
   },
   {
     "id": "meter",
-    "name": "Счётчик (текстовый ответ)",
+    "name": "Meter (text response)",
     "url": "http://192.168.1.60/status",
     "intervalSec": 60,
     "sensors": [
-      { "id": "power", "name": "Мощность", "type": "number", "unit": "кВт",
+      { "id": "power", "name": "Power", "type": "number", "unit": "kW",
         "format": "text", "line": 3, "delimiter": "tab", "index": 1 }
     ]
   },
   {
     "id": "shelly",
-    "name": "Реле в гараже (Shelly)",
+    "name": "Garage relay (Shelly)",
     "url": "http://192.168.1.70/status",
     "intervalSec": 15,
     "sensors": [
-      { "id": "temp", "name": "Температура", "type": "temperature", "unit": "°C",
+      { "id": "temp", "name": "Temperature", "type": "temperature", "unit": "°C",
         "format": "json", "path": "ext_temperature.0.tC" }
     ],
     "controls": [
       {
         "id": "relay0",
-        "name": "Свет в гараже",
+        "name": "Garage light",
         "type": "switch",
         "read": { "format": "json", "path": "relays.0.ison" },
         "on":  { "url": "/relay/0?turn=on" },
@@ -359,308 +371,321 @@ Matter запускает действие, через 800 мс состояни
 ]
 ```
 
-Основные поля:
+Main fields:
 
-| Поле | Назначение |
+| Field | Purpose |
 | --- | --- |
-| `id`, `name` | идентификатор (`[a-zA-Z0-9._-]`) и подпись |
-| `url`, `method` | адрес и `GET`/`POST` |
-| `headers`, `body` | заголовки и тело POST |
-| `intervalSec` | период опроса, минимум 5 с (по умолчанию 60) |
-| `timeoutSec` | таймаут запроса, 1…120 с (по умолчанию 5) |
-| `enabled` | `false` отключает опрос |
-| `sensors[]` | один ответ — несколько датчиков |
-| `controls[]` | реле и розетки: чтение состояния и HTTP-команды включения/выключения |
+| `id`, `name` | identifier (`[a-zA-Z0-9._-]`) and label |
+| `url`, `method` | address and `GET`/`POST` |
+| `headers`, `body` | POST headers and body |
+| `intervalSec` | polling interval, minimum 5 s (default 60) |
+| `timeoutSec` | request timeout, 1…120 s (default 5) |
+| `enabled` | `false` disables polling |
+| `sensors[]` | one response can provide several sensors |
+| `controls[]` | relays and outlets: state reading and HTTP on/off commands |
 
-Датчик (`sensors[]`):
+Sensor (`sensors[]`):
 
-- `format: "json"` — `path` вида `temperature`, `data.items[0].value` или `$.data.value`.
-  Числа и строки с числом приводятся к числу, `true/false` — к bool.
-- `format: "text"` — `line` (строка, с 1), `delimiter` (`tab`, `space`, `comma`,
-  `semicolon`, `pipe`, `newline`, `whole` или свой символ) и `index` (поле с 0).
-  Можно указать только `regex` — берётся первая группа.
-- `scale`/`offset` — `value * scale + offset`, `min`/`max` — границы,
-  `fractionDigits` — округление.
-- `type` — один из типов Matter (`temperature`, `humidity`, `pressure`,
+- `format: "json"` — `path` such as `temperature`, `data.items[0].value` or
+  `$.data.value`. Numbers and numeric strings are converted to numbers;
+  `true/false` become bool.
+- `format: "text"` — `line` (1-based), `delimiter` (`tab`, `space`, `comma`,
+  `semicolon`, `pipe`, `newline`, `whole` or a custom character) and `index`
+  (0-based field). You can specify only `regex` — the first group is used.
+- `scale`/`offset` — `value * scale + offset`, `min`/`max` — bounds,
+  `fractionDigits` — rounding.
+- `type` — one of the Matter types (`temperature`, `humidity`, `pressure`,
   `illuminance`, `contact`, `switch`, `outlet`, `number`).
-- `topic` — переопределить тему по умолчанию.
+- `topic` — override the default topic.
 
-Ответ ограничен 1 МиБ. Устройство может быть только датчиком, только реле или
-тем и другим сразу; хотя бы один датчик или реле обязателен.
+The response is limited to 1 MiB. A device can be a sensor-only device, a
+relay-only device, or both; at least one sensor or relay is required.
 
-Реле и розетка (`controls[]`):
+Relay and outlet (`controls[]`):
 
-- `id`, `name`, `type` — идентификатор, подпись и тип Matter: `switch` или `outlet`.
-- `topic` — переопределить тему состояния (по умолчанию
+- `id`, `name`, `type` — identifier, label and Matter type: `switch` or
+  `outlet`.
+- `topic` — override the state topic (default
   `router.ext.<device>.<control>`).
-- `read` — необязательное описание, как прочитать текущее состояние из того же
-  ответа, что и датчики (`format`, `path` или `line`/`delimiter`/`index`/`regex`).
-  Значения `ON`/`OFF`, `true`/`false`, `1`/`0` приводятся к bool.
-- `on`, `off` — обязательные HTTP-команды включения и выключения:
-  - `url` — полный `http(s)://…` или путь от URL опроса (`/relay/0?turn=on`);
-  - `method` — `GET` (по умолчанию) или `POST`;
-  - `body` — тело запроса для `POST`;
-  - `headers` — дополнительные заголовки, перекрывают общие `headers` устройства.
-- В `url`, `body` и значениях заголовков работают шаблоны `{{value}}`
-  (`true`/`false`), `{{value|bool10}}` (`1`/`0`) и `{{value|onoff}}` (`on`/`off`).
-  Например, для Shelly: `"url": "/relay/0?turn={{value|onoff}}"`; для Tasmota:
-  `"url": "/cm?cmnd=Power%20{{value|onoff}}"` и `"read": { "path": "POWER" }`.
+- `read` — optional description of how to read the current state from the same
+  response as the sensors (`format`, `path`, or
+  `line`/`delimiter`/`index`/`regex`). Values `ON`/`OFF`, `true`/`false`,
+  `1`/`0` are converted to bool.
+- `on`, `off` — required HTTP on/off commands:
+  - `url` — a full `http(s)://…` URL or a path relative to the polling URL
+    (`/relay/0?turn=on`);
+  - `method` — `GET` (default) or `POST`;
+  - `body` — request body for `POST`;
+  - `headers` — extra headers that override the device's common `headers`.
+- Templates work in `url`, `body` and header values: `{{value}}`
+  (`true`/`false`), `{{value|bool10}}` (`1`/`0`) and `{{value|onoff}}`
+  (`on`/`off`). For example, for Shelly: `"url": "/relay/0?turn={{value|onoff}}"`;
+  for Tasmota: `"url": "/cm?cmnd=Power%20{{value|onoff}}"` and
+  `"read": { "path": "POWER" }`.
 
-Состояние реле обновляется при каждом опросе, а успешная команда из панели или
-Matter сразу пишет новое значение в тему (следующий опрос уточняет его по
-`read`). Ошибки запроса, разбора и команд видны в карточке устройства и в логах
-(`devices`).
+Relay state is refreshed on every poll, and a successful command from the panel
+or Matter immediately writes the new value to the topic (the next poll confirms
+it through `read`). Request, parsing and command errors are visible in the
+device card and in the logs (`devices`).
 
-В панели вкладка **Устройства** позволяет добавить устройство, любое число
-датчиков и реле/розеток, проверить статус и значения, включить или выключить
-реле кнопкой, а галочка «Опубликовать в Matter» сама создаёт `endpoints` для темы
-датчика или реле (для реле — с `write: { "device": "…", "control": "…" }`; при
-снятии галочки endpoint удаляется). Форма разбита на секции (основное,
-HTTP-запрос, интервал, заголовки/тело, датчики, реле и управление), поля
-проверяются на клиенте и на сервере до сохранения, а каждый датчик и реле —
-отдельная карточка с подсказками.
+In the panel, the **Devices** tab lets you add a device, any number of sensors
+and relays/outlets, check status and values, switch a relay with a button, and
+the "Publish to Matter" checkbox automatically creates `endpoints` for the
+sensor or relay topic (for relays — with
+`write: { "device": "…", "control": "…" }`; clearing the checkbox removes the
+endpoint). The form is split into sections (general, HTTP request, interval,
+headers/body, sensors, relays and control), fields are validated on the client
+and on the server before saving, and every sensor and relay is a separate card
+with hints.
 
 ## Matter
 
-- Sidecar поднимает `ServerNode` с Aggregator и bridged-устройствами; состояние
-  тянет из `GET /api/bridge/state` каждые 1.5 с, команды отправляет в
-  `POST /api/bridge/command`. Доступ — только с loopback и по Bearer-токену.
-- Панель показывает QR и ручной код; кнопка «Открыть сопряжение» переводит мост
-  в commissionable mode.
-- Passcode генерируется корректным (диапазон 1…99999998, без запрещённых
-  значений), discriminator — случайный.
-- `0xFFF1` / `0x8000` — тестовые Vendor/Product ID. Для «настоящего» устройства
-  нужны идентификаторы CSA; с тестовыми хабы обычно работают, но помечают
-  устройство как development.
-- Сопряжение: тот же L2-сегмент, IPv6 на интерфейсе, UDP 5353 не заблокирован.
-- Данные сопряжения (ключи, fabrics) лежат в `matter.storagePath`. Удаление
-  каталога = factory reset; после смены passcode/discriminator устройство нужно
-  сопрячь заново (старые fabrics остаются действительными).
-- Ограничения: Matter-кластеры поддерживают только перечисленные типы; запись
-  доступна для `switch`/`outlet` (через `write.action` или
-  `write.device`/`write.control`) и кнопок. Числовые датчики (`number`) в Matter
-  не публикуются.
-- **Matter Controller**: sidecar также выступает контроллером (`ServerNode.peers`):
-  список узлов, discovery, commissioning по pairing code или
-  passcode/discriminator и decommission. Go-прокси `/api/platform/matter/controller/*`
-  ходит в локальный control API sidecar `127.0.0.1:<matter.controlPort>`
-  (по умолчанию 8790); при остановленном sidecar — `503`, ошибка sidecar — `502`.
-  BLE/Thread-транспорты на роутере без адаптеров не поддерживаются и не
-  имитируются; `number`-сенсоры в мост не публикуются. Подробнее — в
-  [docs/API.md](docs/API.md).
+- The sidecar starts a `ServerNode` with an Aggregator and bridged devices; it
+  pulls state from `GET /api/bridge/state` every 1.5 s and sends commands to
+  `POST /api/bridge/command`. Access is allowed only from loopback and with a
+  Bearer token.
+- The panel shows a QR code and a manual code; the "Open pairing" button puts
+  the bridge into commissionable mode.
+- The passcode is generated correctly (range 1…99999998, without forbidden
+  values), and the discriminator is random.
+- `0xFFF1` / `0x8000` are test Vendor/Product IDs. A "real" device needs CSA
+  identifiers; test IDs usually work with hubs but mark the device as
+  development.
+- Pairing: the same L2 segment, IPv6 on the interface, and UDP 5353 not
+  blocked.
+- Pairing data (keys, fabrics) is stored in `matter.storagePath`. Deleting the
+  directory performs a factory reset; after changing the
+  passcode/discriminator the device must be paired again (old fabrics remain
+  valid).
+- Limitations: Matter clusters support only the listed types; writes are
+  available for `switch`/`outlet` (via `write.action` or
+  `write.device`/`write.control`) and buttons. Numeric sensors (`number`) are
+  not published to Matter.
+- **Matter Controller**: the sidecar also acts as a controller
+  (`ServerNode.peers`): node list, discovery, commissioning by pairing code or
+  passcode/discriminator, and decommission. The Go proxy
+  `/api/platform/matter/controller/*` talks to the sidecar's local control API
+  at `127.0.0.1:<matter.controlPort>` (default 8790); if the sidecar is stopped
+  it returns `503`, and a sidecar error returns `502`. BLE/Thread transports on
+  a router without adapters are not supported and are not emulated; `number`
+  sensors are not published to the bridge. See [docs/API.md](docs/API.md) for
+  details.
 
-## Платформа управления
+## Management platform
 
-Платформенный слой расширяет мост до полноценного хаба. Он не меняет
-`config/config.json`: комнаты, метаданные устройств, пользовательские шаблоны,
-автоматизации, группы реле, плагины, API-ключи и журнал безопасности лежат в
-`data/platform.json` (атомарная запись, резервная копия `.bak`, восстановление
-из `.bak` и карантин повреждённого файла). Каталог данных переопределяется
-переменной `RM_DATA_DIR`; резервные копии хранятся в соседнем каталоге
-`backups/`.
+The platform layer extends the bridge into a full hub. It does not change
+`config/config.json`: rooms, device metadata, custom templates, automations,
+relay groups, plugins, API keys and the security log are stored in
+`data/platform.json` (atomic writes, `.bak` backup, recovery from `.bak`, and
+quarantine of a corrupted file). The data directory can be overridden with the
+`RM_DATA_DIR` environment variable; backups are stored in the adjacent
+`backups/` directory.
 
-- **Platform storage** — `data/platform.json` со схемой версии 1 и журналом
-  предупреждений; `PUT /api/config` по-прежнему работает с `config.json`.
-- **Security Manager** — роли `viewer` / `operator` / `admin`, API-ключи
-  `rmk_...` (в файле только SHA-256, открытый ключ показывается один раз),
-  журнал событий безопасности (до 500 записей), проверка same-origin для
-  изменяющих запросов.
-- **Matter Core / Bridge / Controller** — супервизор sidecar, динамические
-  endpoint-ы, статус/QR/сопряжение и прокси контроллера.
-- **Device Manager** — CRUD устройств в `config.json`, комнаты, метаданные
-  (драйвер, теги, заметки, избранное), встроенные и пользовательские шаблоны
-  с созданием устройства из шаблона.
-- **HTTP Engine** — запросы с Basic/Bearer/заголовками, таймаутами, повторами,
-  ограничением размера ответа, Stateless-статистикой по хостам и именованными
-  очередями заданий.
-- **Sensor Engine** — реестр сенсоров, калибровка (`scale`, `offset`, `min`,
-  `max`, `fractionDigits`, `unit`, `name`), история с диапазоном, прореживанием
-  до `maxPoints` и агрегатами (`min`, `max`, `avg`, `first`, `last`).
-- **Relay Engine** — реле/розетки, `set`/`toggle` и группы реле с отчётом по
-  каждому участнику.
-- **Automation Engine** — триггеры по состоянию (с `forMs` и cooldown) и
-  расписанию (`everySec` до 7 суток или `at: "HH:MM"` + дни недели), шаги
-  `action`/`http`/`set`, ручной запуск, история и события.
-- **Network Manager** — интерфейсы, маршруты, соседи, DNS и ping; отсутствие
-  системной утилиты отражается честно (`available:false`/`error`), а не
-  подменяется фиктивным результатом.
-- **Diagnostics** — health-проверки, системные сведения, журналы, JSON-отчёт и
-  самотест.
-- **Backup Manager** — `tar.gz` с `manifest.json` (SHA-256), `config/config.json`
-  и `platform/platform.json`; создание, список, скачивание, импорт, проверка и
-  атомарное восстановление с копией `*.pre-restore-<unixSec>`; лимиты: архив
-  ≤ 16 МиБ, файл ≤ 4 МиБ, распакованный объём ≤ 16 МиБ; автоматическая
-  ротация хранит 10 последних автоматических копий.
-- **Plugin System** — внешние процессы: JSON-payload в stdin, stdout/stderr
-  ограничены 64 КиБ, таймаут 100…120000 мс (0 → 10000), окружение `env`,
-  `command` строкой (shell) или массивом argv, история вызовов и статистика.
-- **REST/WebSocket API** — `/api/platform/*`, SSE `/api/events` и WebSocket
-  `/api/ws` (RFC 6455, stdlib): `hello`, события хаба и команды `ping`, `state`,
-  `topics` с шаблонами тем `*`/`**`.
+- **Platform storage** — `data/platform.json` with schema version 1 and a
+  warnings log; `PUT /api/config` still works with `config.json`.
+- **Security Manager** — `viewer` / `operator` / `admin` roles, `rmk_...` API
+  keys (only SHA-256 in the file, the plaintext key is shown once), security
+  event log (up to 500 entries), same-origin checks for mutating requests.
+- **Matter Core / Bridge / Controller** — sidecar supervisor, dynamic endpoints,
+  status/QR/pairing and controller proxy.
+- **Device Manager** — device CRUD in `config.json`, rooms, metadata (driver,
+  tags, notes, favorite), built-in and custom templates with device creation
+  from a template.
+- **HTTP Engine** — requests with Basic/Bearer/headers, timeouts, retries,
+  response size limits, stateless per-host statistics and named job queues.
+- **Sensor Engine** — sensor registry, calibration (`scale`, `offset`, `min`,
+  `max`, `fractionDigits`, `unit`, `name`), history with a range, downsampling
+  to `maxPoints` and aggregates (`min`, `max`, `avg`, `first`, `last`).
+- **Relay Engine** — relays/outlets, `set`/`toggle` and relay groups with a
+  per-member report.
+- **Automation Engine** — state triggers (with `forMs` and cooldown) and
+  schedules (`everySec` up to 7 days or `at: "HH:MM"` + weekdays), steps
+  `action`/`http`/`set`, manual runs, history and events.
+- **Network Manager** — interfaces, routes, neighbors, DNS and ping; a missing
+  system utility is reported honestly (`available:false`/`error`) instead of
+  being replaced by a fake result.
+- **Diagnostics** — health checks, system information, logs, a JSON report and
+  a self-test.
+- **Backup Manager** — `tar.gz` with `manifest.json` (SHA-256),
+  `config/config.json` and `platform/platform.json`; create, list, download,
+  import, verify and atomic restore with a `*.pre-restore-<unixSec>` copy;
+  limits: archive ≤ 16 MiB, file ≤ 4 MiB, unpacked size ≤ 16 MiB; automatic
+  rotation keeps the 10 latest automatic backups.
+- **Plugin System** — external processes: JSON payload on stdin, stdout/stderr
+  limited to 64 KiB, timeout 100…120000 ms (0 → 10000), `env` environment,
+  `command` as a string (shell) or an argv array, invocation history and
+  statistics.
+- **REST/WebSocket API** — `/api/platform/*`, SSE `/api/events` and WebSocket
+  `/api/ws` (RFC 6455, stdlib): `hello`, hub events and commands `ping`,
+  `state`, `topics` with `*`/`**` topic patterns.
 
-### Роли и API-ключи
+### Roles and API keys
 
-| Роль | Доступ |
+| Role | Access |
 | --- | --- |
-| `viewer` | чтение состояния подсистем, истории, диагностики, журнала безопасности, WebSocket |
-| `operator` | всё от `viewer` + изменение устройств/комнат/шаблонов/сенсоров, реле и группы, автоматизации, HTTP-запросы, self-test, операции Matter Controller |
-| `admin` | всё, включая API-ключи, резервные копии и плагины |
+| `viewer` | read subsystem state, history, diagnostics, security log, WebSocket |
+| `operator` | everything from `viewer` + change devices/rooms/templates/sensors, relays and groups, automations, HTTP requests, self-test, Matter Controller operations |
+| `admin` | everything, including API keys, backups and plugins |
 
-Мастер-токен, парольная сессия и режим `none` дают роль `admin`. API-ключи
-принимаются только platform-слоем (`X-API-Key`, `Authorization: Bearer rmk_...`,
-`?api_key=rmk_...`, `?token=rmk_...`); заголовок `X-Auth-Token: rmk_...` и
-обычные маршруты `/api/*` ключи не принимают. Список плагинов для не-`admin`
-маскирует значения `env` как `"***"`. Не давайте роль `admin` и внешние
-плагины недоверенным пользователям: процессы выполняются с правами демона.
+The master token, password session and `none` mode grant the `admin` role. API
+keys are accepted only by the platform layer (`X-API-Key`,
+`Authorization: Bearer rmk_...`, `?api_key=rmk_...`, `?token=rmk_...`); the
+`X-Auth-Token: rmk_...` header and regular `/api/*` routes do not accept keys.
+The plugin list masks `env` values as `"***"` for non-`admin` users. Do not
+grant the `admin` role or external plugins to untrusted users: processes run
+with the daemon's privileges.
 
-## Веб-панель
+## Web panel
 
-Меню из 8 разделов (порядок фиксирован), у большинства разделов есть подвкладки:
+The menu has 8 sections (fixed order), and most sections have sub-tabs:
 
-1. **Обзор** — компактная панель мониторинга, отвечает на три вопроса: работает
-   ли интернет, всё ли в порядке с роутером, есть ли проблемы, требующие
-   внимания. Блоки: «Обзор роутера» + «Система работает» с карточками
-   Интернет / Клиенты / Система (uptime), «Ресурсы» (CPU %, RAM %),
-   «Интернет-соединение» (WAN IP, входящий/исходящий трафик), «Состояние служб»
-   (DNS, VPN, HTTP Engine, Matter) и «Проблемы системы» («Нет новых проблем»
-   при норме). Температура на главной появляется только как предупреждение при
-   перегреве CPU ≥ 75 °C; больших графиков, журнала событий, списка сенсоров,
-   подробного списка соединений и кнопок обновления на главной нет.
-2. **Устройства** — «Устройства» (внешние HTTP-устройства, датчики, реле/розетки,
-   управление и ручной опрос) и «Комнаты и шаблоны» (комнаты, метаданные
-   устройств, шаблоны).
-3. **Реле и действия** — «Реле» (реле, розетки и группы) и «Действия» (кнопки с
-   подтверждением, результат и длительность).
-4. **Автоматизация** — «Автоматизации» (состояния/расписание, запуск и история)
-   и «Фильтры» (правила и последние срабатывания).
-5. **Состояние** — «Система» (сводка состояния роутера, WAN, клиенты,
-   соединения, трафик, темы `router.system.*`/`router.wan.*`/`router.clients.*`
-   и кнопка «Опросить сейчас»), «Сенсоры» (все темы, поиск, история) и «Темы
-   состояния».
-6. **Интеграции** — «Matter · мост» (sidecar, QR, привязка тем, перезапуск),
-   «Matter · контроллер» (discovery, commission, decommission), «HTTP Engine»
-   и «Сеть» (интерфейсы, маршруты, соседи, DNS, ping).
-7. **Инструменты** — «Диагностика» (health, система, журналы, самопроверка,
-   отчёт, а также карточка «Температура и питание»: температура CPU и корпуса,
-   напряжение питания, история температуры CPU и статистика), «Бэкапы»,
-   «Плагины», «Безопасность» (API-ключи и журнал), «События WebSocket» и «Обзор
-   платформы» (14 подсистем).
-8. **Настройки** — смена пароля, тема оформления, быстрые параметры, полный
-   JSON-редактор.
+1. **Overview** — a compact monitoring dashboard that answers three questions:
+   is the internet working, is the router healthy, and are there issues that
+   need attention. Blocks: "Router overview" + "System running" with Internet /
+   Clients / System (uptime) cards, "Resources" (CPU %, RAM %), "Internet
+   connection" (WAN IP, inbound/outbound traffic), "Service status" (DNS, VPN,
+   HTTP Engine, Matter) and "System issues" ("No new issues" when everything is
+   fine). Temperature on the main page appears only as a warning when the CPU
+   is overheating (≥ 75 °C); there are no large charts, event log, sensor list,
+   detailed connection list or refresh buttons on the main page.
+2. **Devices** — "Devices" (external HTTP devices, sensors, relays/outlets,
+   control and manual polling) and "Rooms & templates" (rooms, device metadata,
+   templates).
+3. **Relays & actions** — "Relays" (relays, outlets and groups) and "Actions"
+   (buttons with confirmation, result and duration).
+4. **Automation** — "Automations" (state/schedule, runs and history) and
+   "Filters" (rules and recent triggers).
+5. **State** — "System" (router state summary, WAN, clients, connections,
+   traffic, `router.system.*`/`router.wan.*`/`router.clients.*` topics and a
+   "Poll now" button), "Sensors" (all topics, search, history) and "State
+   topics".
+6. **Integrations** — "Matter · bridge" (sidecar, QR, topic mapping, restart),
+   "Matter · controller" (discovery, commission, decommission), "HTTP Engine"
+   and "Network" (interfaces, routes, neighbors, DNS, ping).
+7. **Tools** — "Diagnostics" (health, system, logs, self-test, report, and a
+   "Temperature and power" card: CPU and case temperature, supply voltage, CPU
+   temperature history and statistics), "Backups", "Plugins", "Security" (API
+   keys and log), "WebSocket events" and "Platform overview" (14 subsystems).
+8. **Settings** — password change, UI theme, quick settings, full JSON editor.
 
-Кнопки мутаций скрываются по роли (`viewer` только читает, `operator` не видит
-admin-only разделов, `admin` видит всё). Интерфейс без внешних CDN и
-inline-скриптов/стилей (CSP `script-src 'self'; style-src 'self'`), адаптивен от
-телефона до широкого монитора. Три темы — тёмная, «Сумерки» и светлая —
-применяются без перезагрузки и сохраняются в `localStorage`. Платформенные
-разделы встроены в оболочку панели (`app.js` + `platform.js` + `platform.css`).
+Mutation buttons are hidden according to role (`viewer` can only read,
+`operator` does not see admin-only sections, `admin` sees everything). The
+interface uses no external CDNs or inline scripts/styles (CSP
+`script-src 'self'; style-src 'self'`) and is responsive from a phone to a wide
+monitor. The three themes — Dark, Dim and Light — apply without a reload and are
+stored in `localStorage`. Platform sections are integrated into the panel shell
+(`app.js` + `platform.js` + `platform.css`).
 
-Иконки — Lucide, встроенные в `index.html` как SVG-спрайт (`<symbol id="i-…">`),
-поэтому панель работает офлайн и не нарушает CSP. В HTML используется
-`<svg class="ico"><use href="#i-refresh-cw"></use></svg>`, в JS — helper
-`icon("refresh-cw")`. Чтобы добавить иконку, скопируйте path из
-[lucide.dev](https://lucide.dev) в новый `<symbol>` с `viewBox="0 0 24 24"`;
-обводка задаётся в CSS (`.ico { stroke: currentColor; stroke-width: 1.75 }`).
+Icons are Lucide icons embedded in `index.html` as an SVG sprite
+(`<symbol id="i-…">`), so the panel works offline and does not violate the CSP.
+HTML uses `<svg class="ico"><use href="#i-refresh-cw"></use></svg>`, and JS uses
+the `icon("refresh-cw")` helper. To add an icon, copy the path from
+[lucide.dev](https://lucide.dev) into a new `<symbol>` with `viewBox="0 0 24 24"`;
+the stroke is set in CSS (`.ico { stroke: currentColor; stroke-width: 1.75 }`).
 
-### Скриншоты
+### Screenshots
 
-| Тёмная | Сумерки | Светлая |
+| Dark | Dim | Light |
 | --- | --- | --- |
-| ![Тёмная тема](docs/screenshots/theme-dark.png) | ![Сумерки](docs/screenshots/theme-dim.png) | ![Светлая тема](docs/screenshots/theme-light.png) |
+| ![Dark theme](docs/screenshots/theme-dark.png) | ![Dim theme](docs/screenshots/theme-dim.png) | ![Light theme](docs/screenshots/theme-light.png) |
 
-Ещё: [настройки и выбор темы](docs/screenshots/settings-theme.png),
-[внешние устройства](docs/screenshots/tab-devices.png),
-[форма устройства](docs/screenshots/devices-form.png),
-[первый запуск](docs/screenshots/first-run.png),
-[мобильная версия 390 px](docs/screenshots/mobile-390.png),
-[мобильная версия 320 px](docs/screenshots/mobile-320.png),
-[датчики на телефоне](docs/screenshots/mobile-topics.png),
-[устройства на телефоне](docs/screenshots/mobile-devices.png).
+More: [settings and theme selection](docs/screenshots/settings-theme.png),
+[external devices](docs/screenshots/tab-devices.png),
+[device form](docs/screenshots/devices-form.png),
+[first launch](docs/screenshots/first-run.png),
+[mobile 390 px](docs/screenshots/mobile-390.png),
+[mobile 320 px](docs/screenshots/mobile-320.png),
+[sensors on a phone](docs/screenshots/mobile-topics.png),
+[devices on a phone](docs/screenshots/mobile-devices.png).
 
 ## CLI
 
 ```sh
-router-matter run [-config path]          # демон (по умолчанию config/config.json)
-router-matter action <id> [-config path]  # выполнить действие
-router-matter state [topic] [-config path]# опросить и напечатать состояние
+router-matter run [-config path]          # daemon (default config/config.json)
+router-matter action <id> [-config path]  # run an action
+router-matter state [topic] [-config path]# poll and print state
 router-matter config validate [-config path]
 router-matter password [new] [-config path]
 router-matter version
 ```
 
-Переменная `RM_CONFIG` задаёт путь к конфигу по умолчанию.
+The `RM_CONFIG` environment variable sets the default config path.
 
 ## API
 
-- `GET /api/health` — без авторизации.
-- `GET /api/session` — состояние входа, `passwordSet` и `setupRequired`.
-- `POST /api/login` — вход: `{"username","password"}` в режиме `password`,
-  `{"token":"..."}` в режиме `token`; `POST /api/logout` завершает сессию.
-- `POST /api/setup` — создать пароль администратора (только пока он не задан).
-- `GET /api/state`, `/api/config`, `/api/matter`, `/api/matter/qr.svg` — сессия или токен.
-- `GET /api/devices` — внешние устройства и статус последнего опроса.
-- `POST /api/devices/<id>/poll` — опросить устройство сейчас.
-- `POST /api/devices/<id>/controls/<control>` — включить/выключить реле,
-  тело `{"value": true|false}` (требует `X-Requested-With: router-matter`).
-- `POST /api/actions/<id>`, `PUT /api/config` — требуют `X-Requested-With: router-matter` (CSRF).
-- `GET /api/events` — SSE (в token-режиме `?token=<мастер-токен>`).
-- `/api/bridge/config|state|command` — только Bearer-токен, для sidecar.
-- `/api/platform/*` — платформа: обзор, безопасность и API-ключи, устройства,
-  комнаты, шаблоны, сенсоры и история, реле и группы, автоматизации, HTTP
-  Engine, сеть, диагностика, резервные копии, плагины и Matter Controller;
-  доступ по ролям `viewer`/`operator`/`admin` (см. таблицу выше).
-- `GET /api/ws` — WebSocket платформы (`hello`, события, `ping`/`state`/`topics`);
-  аутентификация мастер-токеном, API-ключом (`?token=rmk_...`/`?api_key=`) или
-  сессией.
+- `GET /api/health` — no authentication.
+- `GET /api/session` — login state, `passwordSet` and `setupRequired`.
+- `POST /api/login` — login: `{"username","password"}` in `password` mode,
+  `{"token":"..."}` in `token` mode; `POST /api/logout` ends the session.
+- `POST /api/setup` — create the administrator password (only while it is not
+  set).
+- `GET /api/state`, `/api/config`, `/api/matter`, `/api/matter/qr.svg` — session
+  or token.
+- `GET /api/devices` — external devices and the last poll status.
+- `POST /api/devices/<id>/poll` — poll a device now.
+- `POST /api/devices/<id>/controls/<control>` — turn a relay on/off, body
+  `{"value": true|false}` (requires `X-Requested-With: router-matter`).
+- `POST /api/actions/<id>`, `PUT /api/config` — require
+  `X-Requested-With: router-matter` (CSRF).
+- `GET /api/events` — SSE (in token mode `?token=<master token>`).
+- `/api/bridge/config|state|command` — Bearer token only, for the sidecar.
+- `/api/platform/*` — platform: overview, security and API keys, devices,
+  rooms, templates, sensors and history, relays and groups, automations, HTTP
+  Engine, network, diagnostics, backups, plugins and Matter Controller; access
+  by `viewer`/`operator`/`admin` roles (see the table above).
+- `GET /api/ws` — platform WebSocket (`hello`, events,
+  `ping`/`state`/`topics`); authentication with the master token, an API key
+  (`?token=rmk_...`/`?api_key=`) or a session.
 
-Полная спецификация запросов/ответов, коды ошибок, формат `data/platform.json`,
-переменные окружения и примеры curl — в [docs/API.md](docs/API.md). В
-token-режиме панель хранит мастер-токен только в `sessionStorage` и передаёт
-его в `X-Auth-Token`; API-ключи `rmk_...` предназначены только для
-`/api/platform/*` и `/api/ws`.
+The full request/response specification, error codes, `data/platform.json`
+format, environment variables and curl examples are in
+[docs/API.md](docs/API.md). In token mode the panel stores the master token only
+in `sessionStorage` and sends it in `X-Auth-Token`; `rmk_...` API keys are
+intended only for `/api/platform/*` and `/api/ws`.
 
-## Безопасность
+## Security
 
-- Пароль — PBKDF2-SHA256, 120 000 итераций; сессии в памяти, HttpOnly-cookie,
-  12 часов; ограничение попыток входа и установки пароля.
-- Пока пароль не задан, порт 8787 открыт для его создания: делайте первый вход
-  из локальной сети и не публикуйте панель в интернет до настройки.
-- API-токен генерируется автоматически; сравнение constant-time. В
-  token-режиме вход возможен по мастер-токену, который не хранится в
-  `localStorage` и не попадает в inline-код (CSP `script-src 'self'`).
-- Роли RBAC: `viewer` только читает, `operator` изменяет конфигурацию и
-  управляет устройствами, `admin` дополнительно управляет API-ключами,
-  резервными копиями и плагинами. Недостаток роли — `403` и событие
-  `access_denied` в журнале безопасности.
-- API-ключи `rmk_...` хранятся в `data/platform.json` только как SHA-256;
-  открытый ключ показывается один раз. Отозванный/истёкший ключ отклоняется с
-  `401`. Значения `env` плагинов маскируются для не-`admin`.
-- CSP, `frame-ancestors 'none'`, `nosniff`, `no-referrer`; изменяющие запросы
-  `/api/platform/*` и `/api/*` защищены проверкой same-origin/CSRF.
-- Резервные копии: архив ≤ 16 МиБ, файл ≤ 4 МиБ, распакованный объём ≤ 16 МиБ;
-  импорт проверяет gzip/tar, белый список записей, манифест и SHA-256.
-- Плагины — внешние процессы с правами демона (обычно root на роутере);
-  stdin получает JSON, stdout/stderr ограничены 64 КиБ, таймаут 100…120000 мс.
-- Действия выполняются от root — панель эквивалентна root-доступу. Не
-  публикуйте порт 8787 в интернет; для внешнего доступа — VPN.
-- `allowRemoteConfig: false` разрешает менять конфиг только с loopback.
-- Заголовки внешних устройств (например, `Authorization`) хранятся в конфиге
-  открыто и не маскируются в API — не давайте панели доступ к чужим секретам
-  и держите файл конфигурации с правами `0600`.
-- URL внешних устройств может указывать на localhost или внутреннюю сеть, поэтому
-  добавлять устройства должен только администратор роутера.
+- Password — PBKDF2-SHA256, 120,000 iterations; sessions in memory, HttpOnly
+  cookie, 12 hours; rate limits on login and password setup.
+- While no password is set, port 8787 is open for creating one: make the first
+  login from the local network and do not expose the panel to the internet
+  before configuring it.
+- The API token is generated automatically; comparison is constant-time. In
+  token mode login is possible with the master token, which is not stored in
+  `localStorage` and does not appear in inline code (CSP `script-src 'self'`).
+- RBAC roles: `viewer` only reads, `operator` changes configuration and manages
+  devices, `admin` additionally manages API keys, backups and plugins. Missing
+  permissions return `403` and an `access_denied` event in the security log.
+- `rmk_...` API keys are stored in `data/platform.json` only as SHA-256; the
+  plaintext key is shown once. A revoked/expired key is rejected with `401`.
+  Plugin `env` values are masked for non-`admin` users.
+- CSP, `frame-ancestors 'none'`, `nosniff`, `no-referrer`; mutating requests to
+  `/api/platform/*` and `/api/*` are protected by same-origin/CSRF checks.
+- Backups: archive ≤ 16 MiB, file ≤ 4 MiB, unpacked size ≤ 16 MiB; import
+  verifies gzip/tar, the entry allowlist, the manifest and SHA-256.
+- Plugins are external processes with the daemon's privileges (usually root on
+  a router); stdin receives JSON, stdout/stderr are limited to 64 KiB, and the
+  timeout is 100…120000 ms.
+- Actions run as root — the panel is equivalent to root access. Do not expose
+  port 8787 to the internet; use a VPN for remote access.
+- `allowRemoteConfig: false` allows config changes only from loopback.
+- External device headers (for example `Authorization`) are stored in the
+  config in plaintext and are not masked in the API — do not give the panel
+  access to third-party secrets and keep the config file mode `0600`.
+- External device URLs can point to localhost or the internal network, so only
+  the router administrator should add devices.
 
-## Сборка
+## Build
 
 ```sh
-make build      # локальный бинарник
-make test vet   # тесты и статический анализ
-make cross      # dist/ для всех роутерных целей + SHA256SUMS
-make sidecar    # npm install для Matter sidecar
-make version    # версия (CHANNEL=dev|rc|release, по умолчанию release)
+make build      # local binary
+make test vet   # tests and static analysis
+make cross      # dist/ for all router targets + SHA256SUMS
+make sidecar    # npm install for the Matter sidecar
+make version    # version (CHANNEL=dev|rc|release, default release)
 ```
 
-Дополнительно перед релизом:
+Additional checks before a release:
 
 ```sh
 gofmt -l internal cmd
@@ -670,52 +695,52 @@ node --check matter-sidecar/index.js
 node --check internal/web/public/platform.js
 ```
 
-Кросс-сборка: `CGO_ENABLED=0`, `-trimpath`, `-ldflags "-s -w"`, поэтому
-бинарники статические и воспроизводимые. Цели: `amd64`, `386`, `arm64`,
-`armv7`, `armv6`, `armv5`, `mipsle`/`mips` (softfloat), `mips64le`, `mips64`.
+Cross-build: `CGO_ENABLED=0`, `-trimpath`, `-ldflags "-s -w"`, so the binaries
+are static and reproducible. Targets: `amd64`, `386`, `arm64`, `armv7`, `armv6`,
+`armv5`, `mipsle`/`mips` (softfloat), `mips64le`, `mips64`.
 
-### Сборка на GitHub (dev и release)
+### Building on GitHub (dev and release)
 
-Workflow `.github/workflows/build.yml` запускается на `push` в любую ветку,
-на теги `v*` и числовые (`1.2.3`), на `pull_request` и вручную
-(`workflow_dispatch`). Он выполняет проверки (`go vet`, `go test`,
-`node --check`, синтаксис shell-скриптов), собирает Windows `amd64` и все
-10 Linux-целей, загружает артефакты (хранение 14 дней) и для релиза создаёт
-GitHub Release с бинарниками и `SHA256SUMS`.
+The workflow `.github/workflows/build.yml` runs on a `push` to any branch, on
+`v*` and numeric (`1.2.3`) tags, on `pull_request` and manually
+(`workflow_dispatch`). It runs checks (`go vet`, `go test`, `node --check`,
+shell script syntax), builds Windows `amd64` and all 10 Linux targets, uploads
+artifacts (retained for 14 days) and, for a release, creates a GitHub Release
+with binaries and `SHA256SUMS`.
 
-Канал и версия определяются автоматически (`scripts/version.sh`):
+The channel and version are determined automatically (`scripts/version.sh`):
 
-| Событие / ветка | Канал | Версия |
+| Event / branch | Channel | Version |
 | --- | --- | --- |
-| тег `v1.2.3`, `1.2.3` | `release` | `1.2.3` + GitHub Release |
-| тег `v1.2.3-rc.1` | `release` (prerelease) | `1.2.3-rc.1` |
-| ветка `release`, `release/*`, `rc`, `rc/*` | `rc` | `<base>-rc.<run>.<sha>` (артефакты) |
-| `dev` и любые другие ветки / PR | `dev` | `<base>-dev.<run>.<sha>` (артефакты) |
+| tag `v1.2.3`, `1.2.3` | `release` | `1.2.3` + GitHub Release |
+| tag `v1.2.3-rc.1` | `release` (prerelease) | `1.2.3-rc.1` |
+| branch `release`, `release/*`, `rc`, `rc/*` | `rc` | `<base>-rc.<run>.<sha>` (artifacts) |
+| `dev` and any other branches / PRs | `dev` | `<base>-dev.<run>.<sha>` (artifacts) |
 
-Ручной запуск (`workflow_dispatch`) позволяет выбрать канал `auto`, `dev`,
-`rc` или `release` и указать версию/тег. Для `release`/`rc` на ветке
-версия обязательна — будет создан GitHub Release (prerelease для версий с
-`-`, например `1.2.3-rc.1`) с тегом `v<версия>`; повторный запуск с тем же
-тегом обновляет релиз и перезаписывает его файлы.
+A manual run (`workflow_dispatch`) lets you choose the `auto`, `dev`, `rc` or
+`release` channel and specify a version/tag. For `release`/`rc` on a branch a
+version is required — a GitHub Release is created (prerelease for versions with
+`-`, for example `1.2.3-rc.1`) with the tag `v<version>`; running again with the
+same tag updates the release and overwrites its assets.
 
-Базой для `dev`/`rc` служит последний git-тег, иначе `VERSION` (файл в корне,
-по умолчанию `0.1.0`). Нормирование release-версий к SemVer 2.0.0:
+The base for `dev`/`rc` is the latest git tag, otherwise `VERSION` (a file in
+the repository root, default `0.1.0`). Release versions are normalized to
+SemVer 2.0.0:
 
-- префиксы `refs/tags/`, `refs/heads/` и ведущая `v`/`V` перед цифрой
-  отбрасываются (`v1.2` → `1.2.0`, `v1` → `1.0.0`);
-- недостающие minor/patch дополняются нулями, ведущие нули в числах
-  убираются (`01.002.0003` → `1.2.3`);
-- `_` в prerelease/build заменяется на разделитель `.` (`v1.2.3-rc_01` →
-  `1.2.3-rc.1`), недопустимые символы — на `-`, пустые идентификаторы
-  отбрасываются, ведущие нули числовых prerelease-идентификаторов убираются
-  (`1.2.3-01` → `1.2.3-1`);
-- некорректная версия (например `v1.2.3.4` или `foo`) завершает сборку
-  ошибкой;
-- нормализованная версия подставляется в бинарник через
-  `-X router-matter/internal/app.Version=...` и отображается в панели,
-  `router-matter version`, health/диагностике и метаданных бэкапов.
+- the `refs/tags/`, `refs/heads/` prefixes and a leading `v`/`V` before a digit
+  are stripped (`v1.2` → `1.2.0`, `v1` → `1.0.0`);
+- missing minor/patch components are padded with zeros and leading zeros in
+  numbers are removed (`01.002.0003` → `1.2.3`);
+- `_` in prerelease/build is replaced with the `.` separator
+  (`v1.2.3-rc_01` → `1.2.3-rc.1`), invalid characters become `-`, empty
+  identifiers are dropped, and leading zeros in numeric prerelease identifiers
+  are removed (`1.2.3-01` → `1.2.3-1`);
+- an invalid version (for example `v1.2.3.4` or `foo`) fails the build;
+- the normalized version is injected into the binary via
+  `-X router-matter/internal/app.Version=...` and shown in the panel,
+  `router-matter version`, health/diagnostics and backup metadata.
 
-Локально версию можно проверить или передать вручную:
+Locally you can check the version or pass it manually:
 
 ```sh
 sh scripts/version.sh --channel release --version v1.2.3-rc_01  # 1.2.3-rc.1
@@ -723,39 +748,39 @@ sh scripts/version.sh --channel dev --version v1.2.3 --sha abcdef1 --run 42
 VERSION=1.2.3 make cross
 ```
 
-## Структура
+## Structure
 
 ```
-cmd/router-matter/      точка входа и CLI
+cmd/router-matter/      entry point and CLI
 internal/collect/       Keenetic RCI, OpenWrt ubus, generic /proc
-internal/config/        схема и валидация config.json
-internal/devices/       внешние HTTP-устройства: опрос и разбор JSON/текста
-internal/state/         хранилище тем, история, запросы серий и шаблоны тем
-internal/filters/       правила
+internal/config/        config.json schema and validation
+internal/devices/       external HTTP devices: polling and JSON/text parsing
+internal/state/         topic store, history, series queries and topic patterns
+internal/filters/       rules
 internal/actions/       shell/http/ubus/rci/sequence
-internal/template/      шаблоны {{...}}
-internal/web/           панель, REST/WebSocket/SSE, auth, RBAC, прокси платформы
-internal/web/public/    index.html, app.js, platform.js, platform.css, стили/темы
-internal/matter/        супервизор sidecar и прокси control API
-internal/platform/      data/platform.json: комнаты, метаданные, шаблоны, ключи
-internal/httpengine/    HTTP-клиент: повторы, таймауты, статистика, очереди
-internal/sensors/       реестр, калибровка и история сенсоров
-internal/relays/        реле, розетки и группы реле
-internal/automation/    триггеры состояния/расписания, запуск и история
-internal/netmgr/        интерфейсы, маршруты, соседи, DNS, ping
-internal/backup/        tar.gz + manifest SHA-256, импорт, восстановление
-internal/plugins/       внешние процессы-плагины и история вызовов
-internal/diagnostics/   health, system, logs, отчёт, самотест
-internal/logging/       логи демона
-internal/app/           сборка и жизненный цикл приложения
+internal/template/      {{...}} templates
+internal/web/           panel, REST/WebSocket/SSE, auth, RBAC, platform proxy
+internal/web/public/    index.html, app.js, platform.js, platform.css, styles/themes
+internal/matter/        sidecar supervisor and control API proxy
+internal/platform/      data/platform.json: rooms, metadata, templates, keys
+internal/httpengine/    HTTP client: retries, timeouts, statistics, queues
+internal/sensors/       sensor registry, calibration and history
+internal/relays/        relays, outlets and relay groups
+internal/automation/    state/schedule triggers, runs and history
+internal/netmgr/        interfaces, routes, neighbors, DNS, ping
+internal/backup/        tar.gz + SHA-256 manifest, import, restore
+internal/plugins/       external plugin processes and invocation history
+internal/diagnostics/   health, system, logs, report, self-test
+internal/logging/       daemon logs
+internal/app/           application wiring and lifecycle
 matter-sidecar/         Matter bridge + controller (Node.js + matter.js)
-data/platform.json      данные платформы (создаётся при запуске)
-data/backups/           резервные копии платформы
-deploy/                 init-скрипты OpenWrt/Entware, systemd
-docs/API.md             полная документация API, WS, ролей и хранилища
-docs/PLATFORM_PLAN.md   план и сводка реализации платформы
-VERSION                 базовая версия для локальной сборки (0.1.0)
-scripts/build.sh        кросс-сборка
-scripts/version.sh      нормирование версии и каналов dev/rc/release
-.github/workflows/build.yml  CI: проверки, сборка dev/release, GitHub Release
+data/platform.json      platform data (created at runtime)
+data/backups/           platform backups
+deploy/                 OpenWrt/Entware init scripts, systemd
+docs/API.md             full API, WS, roles and storage documentation
+docs/PLATFORM_PLAN.md   platform plan and implementation summary
+VERSION                 base version for local builds (0.1.0)
+scripts/build.sh        cross-build
+scripts/version.sh      version and dev/rc/release channel normalization
+.github/workflows/build.yml  CI: checks, dev/release builds, GitHub Release
 ```
