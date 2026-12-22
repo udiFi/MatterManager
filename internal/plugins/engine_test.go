@@ -3,6 +3,7 @@ package plugins
 import (
 	"context"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -18,10 +19,17 @@ func TestPluginCRUDAndInvoke(t *testing.T) {
 	}
 	eng := New(db, logging.New(logging.NewSink(logging.LevelError), "test"))
 
+	// The plugin command is a shell string, so quote the JSON for the local
+	// shell: cmd.exe keeps double quotes, while POSIX sh needs single quotes.
+	jsonEcho := `printf '%s\n' '{"ok":true,"value":7}'`
+	if runtime.GOOS == "windows" {
+		jsonEcho = `echo {"ok":true,"value":7}`
+	}
+
 	created, err := eng.Create(platform.Plugin{
 		Name:    "Echo",
 		Enabled: true,
-		Command: config.Command{`echo {"ok":true,"value":7}`},
+		Command: config.Command{jsonEcho},
 		Env:     map[string]string{"RM_TEST": "1"},
 	})
 	if err != nil {
