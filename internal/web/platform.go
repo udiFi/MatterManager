@@ -86,7 +86,7 @@ func (s *Server) platformActorFor(r *http.Request) (platformActor, bool) {
 		return platformActor{}, false
 	}
 	auth := cfg.Web.Auth
-	if token := extractToken(r); token != "" && auth.Token != "" && token == auth.Token {
+	if token := extractToken(r); token != "" && auth.Token != "" && constantTimeEqual(token, auth.Token) {
 		return platformActor{Role: roleAdmin, Name: "token", Via: "token"}, true
 	}
 	if key := extractAPIKey(r); key != "" {

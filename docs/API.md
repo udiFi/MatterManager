@@ -48,14 +48,27 @@ REST API `/api/platform/*`, WebSocket `/api/ws`, формат `data/platform.jso
 
 - `GET /api/health` — доступен без аутентификации.
 - `GET /api/session` — состояние входа, режим, `passwordSet`, `setupRequired`.
-- `POST /api/login` — вход. В режиме `none` возвращает `{ok:true, mode:"none"}`;
-  в режиме `token` принимает `{"token":"..."}` и возвращает `{ok:true, token}`;
-  в режиме `password` принимает `{"username":"...","password":"..."}`,
-  возвращает `{ok:true, user}` и ставит HttpOnly-cookie `rm_session`
-  (`SameSite=Lax`, срок 12 часов). Неудачные попытки ограничиваются по IP.
+- `POST /api/login` — вход (проверка same-origin). В режиме `none` возвращает
+  `{ok:true, mode:"none"}`; в режиме `token` принимает `{"token":"..."}` и
+  возвращает `{ok:true, token}`; в режиме `password` принимает
+  `{"username":"...","password":"..."}`, возвращает `{ok:true, user}` и ставит
+  cookie `rm_session` (`HttpOnly`, `SameSite=Lax`, срок 12 часов, `Secure` при
+  HTTPS или `X-Forwarded-Proto: https`). Пароли хранятся как PBKDF2-HMAC-SHA256
+  (`pbkdf2-sha256$<iter>$<salt>$<hash>`, 210 000 итераций, случайная
+  16-байтовая соль); хеши с меньшим числом итераций принимаются и
+  автоматически перехешируются при успешном входе. Неудачные попытки
+  ограничиваются по IP: 12 попыток за 5 минут, далее `429`. События
+  `login_success`, `login_failed`, `login_rate_limited` пишутся в журнал
+  безопасности.
 - `POST /api/setup` — создать первого администратора, пока `passwordHash` пуст
-  (только в режиме `password`, с проверкой same-origin).
-- `POST /api/logout` — удаляет серверную сессию из cookie и очищает cookie.
+  (только в режиме `password`, с проверкой same-origin). Событие `admin_created`.
+- `POST /api/logout` — удаляет серверную сессию из cookie и очищает cookie
+  (проверка same-origin).
+- `POST /api/password` — смена пароля (текущий пароль или мастер-токен, проверка
+  same-origin). После успешной смены все сессии отзываются, а текущая
+  браузерная сессия получает новую cookie; событие `password_changed`.
+- Сессия создаётся из 256 случайных бит, живёт 12 часов, количество активных
+  сессий ограничено 64 (самая старая вытесняется).
 
 ### Мастер-токен и API-ключи
 
@@ -119,13 +132,17 @@ API-ключи платформы (`rmk_...`) принимаются **толь�
 
 `sameOrigin` считает запрос допустимым, если выполнено любое условие:
 
-- `X-Requested-With: router-matter`;
+- `X-Requested-With: router-matter` (панель ставит его на свои fetch-запросы;
+  браузер не может добавить его cross-origin без CORS-preflight);
 - заголовок `Origin` отсутствует (curl, скрипты с токеном);
-- `Origin` равен `http://<Host>` или `https://<Host>` (с учётом порта из
-  заголовка `Host`, без завершающего `/`).
+- `Origin` корректно разбирается как `http(s)://host[:port]` (без пути,
+  query, fragment и userinfo), его хост и порт совпадают с `Host` (порт по
+  умолчанию 80/443 учитывается), а схема — с реальной схемой запроса, если она
+  известна (`TLS` или `X-Forwarded-Proto`).
 
 Проверка применяется к не-GET/HEAD запросам platform API, защищённых
-маршрутов `/api/*` и к WebSocket-апгрейду при наличии `Origin`.
+маршрутов `/api/*`, `POST /api/login`, `/api/setup`, `/api/logout`,
+`/api/password` и к WebSocket-апгрейду при наличии `Origin`.
 
 ### Сводная матрица маршрутов
 

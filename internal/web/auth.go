@@ -15,38 +15,78 @@ import (
 )
 
 const (
-	pbkdf2Iterations = 120000
+	// PBKDF2-HMAC-SHA256 is used with no external dependencies so the binary
+	// stays pure Go and builds with the minimum supported Go version. The
+	// iteration count is deliberately below desktop/server guidance because
+	// the panel runs on small MIPS/ARM routers; older hashes with fewer
+	// iterations are transparently upgraded after the next successful login.
+	pbkdf2Iterations = 210000
 	pbkdf2KeyLen     = 32
-	sessionTTL       = 12 * time.Hour
+	saltLen          = 16
+
+	sessionTTL    = 12 * time.Hour
+	maxSessions   = 64
+	loginWindow   = 5 * time.Minute
+	maxLoginTries = 12
 )
 
-// HashPassword returns "pbkdf2-sha256$iter$salt$hash".
-func HashPassword(password string) string {
-	salt := make([]byte, 16)
-	_, _ = rand.Read(salt)
-	dk := pbkdf2SHA256([]byte(password), salt, pbkdf2Iterations, pbkdf2KeyLen)
-	return "pbkdf2-sha256$" + strconv.Itoa(pbkdf2Iterations) + "$" + hex.EncodeToString(salt) + "$" + hex.EncodeToString(dk)
+func mustRandom(b []byte) {
+	if _, err := rand.Read(b); err != nil {
+		// Without a working CSPRNG we cannot mint safe salts or session
+		// tokens; fail closed instead of silently using predictable bytes.
+		panic("crypto/rand failed: " + err.Error())
+	}
 }
 
+// HashPassword returns "pbkdf2-sha256$iter$salt$hash" with a random 16-byte
+// salt and the current iteration count.
+func HashPassword(password string) string {
+	salt := make([]byte, saltLen)
+	mustRandom(salt)
+	dk := pbkdf2SHA256([]byte(password), salt, pbkdf2Iterations, pbkdf2KeyLen)
+	return "pbkdf2-sha256$" + strconv.Itoa(pbkdf2Iterations) + "$" +
+		hex.EncodeToString(salt) + "$" + hex.EncodeToString(dk)
+}
+
+// VerifyPassword reports whether password matches a stored hash.
 func VerifyPassword(password, stored string) bool {
+	ok, _ := verifyPassword(password, stored)
+	return ok
+}
+
+// verifyPassword also tells the caller whether the stored hash uses fewer
+// iterations than the current policy and should be replaced with a fresh hash
+// after a successful login.
+func verifyPassword(password, stored string) (ok bool, rehash bool) {
+	iter, ok := verifyPBKDF2(password, stored)
+	if !ok {
+		return false, false
+	}
+	return true, iter < pbkdf2Iterations
+}
+
+func verifyPBKDF2(password, stored string) (iter int, ok bool) {
 	parts := strings.Split(stored, "$")
 	if len(parts) != 4 || parts[0] != "pbkdf2-sha256" {
-		return false
+		return 0, false
 	}
 	iter, err := strconv.Atoi(parts[1])
 	if err != nil || iter < 1000 || iter > 2000000 {
-		return false
+		return 0, false
 	}
 	salt, err := hex.DecodeString(parts[2])
-	if err != nil {
-		return false
+	if err != nil || len(salt) == 0 || len(salt) > 64 {
+		return 0, false
 	}
 	expected, err := hex.DecodeString(parts[3])
-	if err != nil {
-		return false
+	if err != nil || len(expected) == 0 || len(expected) > 128 {
+		return 0, false
 	}
 	dk := pbkdf2SHA256([]byte(password), salt, iter, len(expected))
-	return subtle.ConstantTimeCompare(dk, expected) == 1
+	if subtle.ConstantTimeCompare(dk, expected) != 1 {
+		return 0, false
+	}
+	return iter, true
 }
 
 func pbkdf2SHA256(password, salt []byte, iter, keyLen int) []byte {
@@ -76,41 +116,56 @@ func pbkdf2SHA256(password, salt []byte, iter, keyLen int) []byte {
 	return out[:keyLen]
 }
 
+// constantTimeEqual compares two secrets without leaking their contents
+// through timing. Length differences still return false immediately inside
+// crypto/subtle.
+func constantTimeEqual(a, b string) bool {
+	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
+}
+
 type session struct {
 	User    string
 	Expires time.Time
+	seq     uint64
 }
 
 type sessionStore struct {
 	mu       sync.Mutex
 	sessions map[string]session
+	nextSeq  uint64
 }
 
 func newSessionStore() *sessionStore {
-	s := &sessionStore{sessions: map[string]session{}}
-	go func() {
-		ticker := time.NewTicker(10 * time.Minute)
-		for range ticker.C {
-			now := time.Now()
-			s.mu.Lock()
-			for token, sess := range s.sessions {
-				if now.After(sess.Expires) {
-					delete(s.sessions, token)
-				}
-			}
-			s.mu.Unlock()
-		}
-	}()
-	return s
+	return &sessionStore{sessions: map[string]session{}}
 }
 
 func (s *sessionStore) Create(user string) string {
 	buf := make([]byte, 32)
-	_, _ = rand.Read(buf)
+	mustRandom(buf)
 	token := base64.RawURLEncoding.EncodeToString(buf)
+	now := time.Now()
 	s.mu.Lock()
-	s.sessions[token] = session{User: user, Expires: time.Now().Add(sessionTTL)}
-	s.mu.Unlock()
+	defer s.mu.Unlock()
+	for tok, sess := range s.sessions {
+		if now.After(sess.Expires) {
+			delete(s.sessions, tok)
+		}
+	}
+	if len(s.sessions) >= maxSessions {
+		oldestToken := ""
+		var oldest session
+		for tok, sess := range s.sessions {
+			if oldestToken == "" || sess.Expires.Before(oldest.Expires) ||
+				(sess.Expires.Equal(oldest.Expires) && sess.seq < oldest.seq) {
+				oldestToken, oldest = tok, sess
+			}
+		}
+		if oldestToken != "" {
+			delete(s.sessions, oldestToken)
+		}
+	}
+	s.nextSeq++
+	s.sessions[token] = session{User: user, Expires: now.Add(sessionTTL), seq: s.nextSeq}
 	return token
 }
 
@@ -134,6 +189,13 @@ func (s *sessionStore) Delete(token string) {
 	s.mu.Unlock()
 }
 
+// DeleteAll invalidates every active session, e.g. after a password change.
+func (s *sessionStore) DeleteAll() {
+	s.mu.Lock()
+	s.sessions = map[string]session{}
+	s.mu.Unlock()
+}
+
 type attempt struct {
 	Count int
 	Since time.Time
@@ -152,18 +214,32 @@ func (l *loginLimiter) Allowed(ip string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	a := l.attempts[ip]
-	if a == nil || time.Since(a.Since) > 5*time.Minute {
+	if a == nil {
 		return true
 	}
-	return a.Count < 12
+	if time.Since(a.Since) > loginWindow {
+		delete(l.attempts, ip)
+		return true
+	}
+	return a.Count < maxLoginTries
 }
 
 func (l *loginLimiter) Fail(ip string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	now := time.Now()
+	// Drop stale entries so the map stays bounded to active addresses in the
+	// current window instead of growing forever.
+	if len(l.attempts) >= 256 {
+		for k, a := range l.attempts {
+			if now.Sub(a.Since) > loginWindow {
+				delete(l.attempts, k)
+			}
+		}
+	}
 	a := l.attempts[ip]
-	if a == nil || time.Since(a.Since) > 5*time.Minute {
-		l.attempts[ip] = &attempt{Count: 1, Since: time.Now()}
+	if a == nil || now.Sub(a.Since) > loginWindow {
+		l.attempts[ip] = &attempt{Count: 1, Since: now}
 		return
 	}
 	a.Count++

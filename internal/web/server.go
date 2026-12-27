@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -137,7 +138,7 @@ func (s *Server) Start() error {
 
 	s.http = &http.Server{
 		Addr:              net.JoinHostPort(cfg.Web.Host, fmt.Sprint(cfg.Web.Port)),
-		Handler:           s.recoverer(mux),
+		Handler:           s.recoverer(securityHeaders(mux)),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       90 * time.Second,
 	}
@@ -157,6 +158,22 @@ func (s *Server) Reconfigure(cfg *config.Config) {
 	if s.http != nil {
 		s.http.Addr = net.JoinHostPort(cfg.Web.Host, fmt.Sprint(cfg.Web.Port))
 	}
+}
+
+// securityHeaders adds defensive response headers to every panel and API
+// response. The HTML entry point additionally sets its own Content-Security-
+// Policy in handleIndex.
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "no-referrer")
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			h.Set("Cache-Control", "no-store")
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) recoverer(next http.Handler) http.Handler {
@@ -190,7 +207,7 @@ func (s *Server) tokenOnly(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		cfg := s.cfg()
 		token := extractToken(r)
-		if token == "" || cfg.Web.Auth.Token == "" || token != cfg.Web.Auth.Token {
+		if token == "" || cfg.Web.Auth.Token == "" || !constantTimeEqual(token, cfg.Web.Auth.Token) {
 			writeError(w, http.StatusUnauthorized, "invalid bridge token")
 			return
 		}
@@ -214,7 +231,7 @@ func (s *Server) authenticate(r *http.Request) (string, bool) {
 	if auth.Mode == "none" {
 		return "anonymous", true
 	}
-	if token := extractToken(r); token != "" && auth.Token != "" && token == auth.Token {
+	if token := extractToken(r); token != "" && auth.Token != "" && constantTimeEqual(token, auth.Token) {
 		return "token", true
 	}
 	if auth.Mode == "password" {
@@ -228,16 +245,72 @@ func (s *Server) authenticate(r *http.Request) (string, bool) {
 }
 
 func (s *Server) sameOrigin(r *http.Request) bool {
+	// The panel sends this custom header on its own fetch calls. Browsers
+	// cannot add custom headers cross-origin without a CORS preflight, which
+	// this server never grants, so the marker is a reliable CSRF signal for
+	// non-browser clients too (including Origin: null contexts).
 	if r.Header.Get("X-Requested-With") == "router-matter" {
 		return true
 	}
 	origin := r.Header.Get("Origin")
 	if origin == "" {
-		return true // non-browser client (curl, scripts) with a token
+		return true // non-browser client (curl, scripts) without browser origin
 	}
-	host := r.Host
-	origin = strings.TrimSuffix(origin, "/")
-	return strings.HasSuffix(origin, "://"+host) || origin == "https://"+host || origin == "http://"+host
+	u, err := url.Parse(origin)
+	if err != nil || u.User != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") ||
+		u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+		return false
+	}
+	if proto := requestProto(r); proto != "" && u.Scheme != proto {
+		return false
+	}
+	originHost, originPort := splitHostPortLoose(u.Host)
+	requestHost, requestPort := splitHostPortLoose(r.Host)
+	if !strings.EqualFold(originHost, requestHost) {
+		return false
+	}
+	if originPort == "" {
+		originPort = defaultPort(u.Scheme)
+	}
+	if requestPort == "" {
+		return originPort == defaultPort(u.Scheme)
+	}
+	if originPort == defaultPort(u.Scheme) && requestPort == defaultPort(u.Scheme) {
+		return true
+	}
+	return requestPort == originPort
+}
+
+func splitHostPortLoose(hostport string) (string, string) {
+	u, err := url.Parse("http://" + hostport)
+	if err != nil {
+		return hostport, ""
+	}
+	return u.Hostname(), u.Port()
+}
+
+func defaultPort(scheme string) string {
+	if scheme == "https" {
+		return "443"
+	}
+	return "80"
+}
+
+// requestProto reports the scheme the browser used when it is known either
+// from a direct TLS connection or from a reverse proxy header.
+func requestProto(r *http.Request) string {
+	if r.TLS != nil {
+		return "https"
+	}
+	return forwardedProto(r)
+}
+
+func forwardedProto(r *http.Request) string {
+	proto := r.Header.Get("X-Forwarded-Proto")
+	if i := strings.IndexByte(proto, ','); i >= 0 {
+		proto = proto[:i]
+	}
+	return strings.ToLower(strings.TrimSpace(proto))
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

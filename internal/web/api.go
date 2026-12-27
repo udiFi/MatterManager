@@ -54,8 +54,13 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
+	if !s.sameOrigin(r) {
+		writeError(w, http.StatusForbidden, "cross-origin request rejected")
+		return
+	}
 	ip := clientIP(r)
 	if !s.limiter.Allowed(ip) {
+		s.recordSecurity(r, "login_rate_limited", "unknown", "too many login attempts", false)
 		writeError(w, http.StatusTooManyRequests, "too many attempts, try again later")
 		return
 	}
@@ -70,16 +75,19 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		Token    string `json:"token"`
 	}
 	if err := readJSON(r, &body); err != nil {
+		s.limiter.Fail(ip)
 		writeError(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
-	if body.Token != "" && cfg.Web.Auth.Token != "" && body.Token == cfg.Web.Auth.Token {
+	if body.Token != "" && cfg.Web.Auth.Token != "" && constantTimeEqual(body.Token, cfg.Web.Auth.Token) {
 		s.limiter.Reset(ip)
+		s.recordSecurity(r, "login_success", "token", "master token", true)
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "token": cfg.Web.Auth.Token})
 		return
 	}
 	if cfg.Web.Auth.Mode == "token" {
 		s.limiter.Fail(ip)
+		s.recordSecurity(r, "login_failed", "token", "invalid master token", false)
 		writeError(w, http.StatusUnauthorized, "invalid token")
 		return
 	}
@@ -87,18 +95,34 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if username == "" {
 		username = cfg.Web.Auth.Username
 	}
-	if username != cfg.Web.Auth.Username || !VerifyPassword(body.Password, cfg.Web.Auth.PasswordHash) {
+	if len(username) > 128 {
+		username = username[:128]
+	}
+	if len(body.Password) > 256 {
 		s.limiter.Fail(ip)
+		s.recordSecurity(r, "login_failed", username, "password too long", false)
+		writeError(w, http.StatusUnauthorized, "invalid username or password")
+		return
+	}
+	userOK := constantTimeEqual(username, cfg.Web.Auth.Username)
+	passOK, rehash := verifyPassword(body.Password, cfg.Web.Auth.PasswordHash)
+	if !userOK || !passOK {
+		s.limiter.Fail(ip)
+		s.recordSecurity(r, "login_failed", username, "invalid credentials", false)
 		writeError(w, http.StatusUnauthorized, "invalid username or password")
 		return
 	}
 	s.limiter.Reset(ip)
-	s.startSession(w, username)
+	if rehash {
+		s.upgradePasswordHash(cfg.Web.Auth.PasswordHash, body.Password)
+	}
+	s.recordSecurity(r, "login_success", username, "password", true)
+	s.startSession(w, r, username)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "user": username})
 }
 
 // startSession creates an admin session and stores it in an HttpOnly cookie.
-func (s *Server) startSession(w http.ResponseWriter, user string) {
+func (s *Server) startSession(w http.ResponseWriter, r *http.Request, user string) {
 	token := s.auth.Create(user)
 	http.SetCookie(w, &http.Cookie{
 		Name:     "rm_session",
@@ -106,8 +130,50 @@ func (s *Server) startSession(w http.ResponseWriter, user string) {
 		Path:     "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
+		Secure:   isSecureRequest(r),
 		MaxAge:   int(sessionTTL.Seconds()),
 	})
+}
+
+func clearSessionCookie(w http.ResponseWriter, r *http.Request) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     "rm_session",
+		Value:    "",
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		Secure:   isSecureRequest(r),
+		MaxAge:   -1,
+	})
+}
+
+// isSecureRequest reports whether the browser reached the panel over HTTPS,
+// either directly or through a TLS-terminating reverse proxy. The Secure
+// cookie flag is only added in that case so plain-HTTP LAN login still works.
+func isSecureRequest(r *http.Request) bool {
+	return requestProto(r) == "https"
+}
+
+// upgradePasswordHash replaces a hash with outdated PBKDF2 parameters after a
+// successful login. It is best-effort: a read-only config must not block login.
+func (s *Server) upgradePasswordHash(observedHash, password string) {
+	s.setupMu.Lock()
+	defer s.setupMu.Unlock()
+	cur := s.cfg()
+	if cur == nil || cur.Web.Auth.PasswordHash != observedHash {
+		return
+	}
+	next := *cur
+	next.Web.Auth.PasswordHash = HashPassword(password)
+	if err := config.Save(&next, cur.Path); err != nil {
+		return
+	}
+	if s.opts.Reload != nil {
+		if err := s.opts.Reload(&next); err != nil {
+			return
+		}
+	}
+	s.setConfig(&next)
 }
 
 // handleSetup lets the first visitor choose the admin password. It stays
@@ -177,7 +243,8 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 	} else {
 		s.setConfig(&incoming)
 	}
-	s.startSession(w, username)
+	s.recordSecurity(r, "admin_created", username, "initial password setup", true)
+	s.startSession(w, r, username)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "user": username})
 }
 
@@ -196,10 +263,14 @@ func validUsername(name string) bool {
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
+	if !s.sameOrigin(r) {
+		writeError(w, http.StatusForbidden, "cross-origin request rejected")
+		return
+	}
 	if cookie, err := r.Cookie("rm_session"); err == nil {
 		s.auth.Delete(cookie.Value)
 	}
-	http.SetCookie(w, &http.Cookie{Name: "rm_session", Value: "", Path: "/", MaxAge: -1})
+	clearSessionCookie(w, r)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -235,6 +306,8 @@ func validationWarnings(cfg *config.Config) []string {
 }
 
 func (s *Server) handlePutConfig(w http.ResponseWriter, r *http.Request) {
+	s.setupMu.Lock()
+	defer s.setupMu.Unlock()
 	cfg := s.cfg()
 	if !cfg.Web.AllowRemoteConfig && !isLoopback(r) {
 		writeError(w, http.StatusForbidden, "remote configuration is disabled")
@@ -359,6 +432,16 @@ func (s *Server) handleCollect(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request) {
+	if !s.sameOrigin(r) {
+		writeError(w, http.StatusForbidden, "cross-origin request rejected")
+		return
+	}
+	ip := clientIP(r)
+	if !s.limiter.Allowed(ip) {
+		s.recordSecurity(r, "password_change_failed", "unknown", "too many attempts", false)
+		writeError(w, http.StatusTooManyRequests, "too many attempts, try again later")
+		return
+	}
 	var body struct {
 		Current string `json:"currentPassword"`
 		New     string `json:"newPassword"`
@@ -371,30 +454,70 @@ func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "new password must be at least 8 characters")
 		return
 	}
+	if len(body.New) > 256 || len(body.Current) > 256 {
+		writeError(w, http.StatusBadRequest, "password is too long")
+		return
+	}
 	cfg := s.cfg()
-	if _, ok := s.authenticate(r); !ok {
+	user, ok := s.authenticate(r)
+	if !ok || user == "" {
 		writeError(w, http.StatusUnauthorized, "authentication required")
 		return
 	}
-	if !verifyAdminToken(r, cfg) && !VerifyPassword(body.Current, cfg.Web.Auth.PasswordHash) {
-		writeError(w, http.StatusForbidden, "current password is incorrect")
-		return
+	if !verifyAdminToken(r, cfg) {
+		passOK, _ := verifyPassword(body.Current, cfg.Web.Auth.PasswordHash)
+		if !passOK {
+			s.limiter.Fail(ip)
+			s.recordSecurity(r, "password_change_failed", user, "current password is incorrect", false)
+			writeError(w, http.StatusForbidden, "current password is incorrect")
+			return
+		}
 	}
+	s.limiter.Reset(ip)
+
+	// Whether the caller is signed in with a cookie session that should be
+	// replaced by a fresh token after all other sessions are revoked.
+	viaSession := false
+	if cookie, err := r.Cookie("rm_session"); err == nil {
+		if _, ok := s.auth.Get(cookie.Value); ok {
+			viaSession = true
+		}
+	}
+
+	s.setupMu.Lock()
+	cfg = s.cfg()
 	incoming := *cfg
 	incoming.Web.Auth.PasswordHash = HashPassword(body.New)
-	if err := config.Save(&incoming, cfg.Path); err != nil {
+	err := config.Save(&incoming, cfg.Path)
+	var reloadErr error
+	if err == nil && s.opts.Reload != nil {
+		reloadErr = s.opts.Reload(&incoming)
+	}
+	if err == nil && reloadErr == nil {
+		s.setConfig(&incoming)
+	}
+	s.setupMu.Unlock()
+	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if s.opts.Reload != nil {
-		_ = s.opts.Reload(&incoming)
+	if reloadErr != nil {
+		writeError(w, http.StatusInternalServerError, "saved, but reload failed: "+reloadErr.Error())
+		return
 	}
+	// Changing the password revokes every existing session; if this request
+	// came from a browser session, issue a replacement so the user stays in.
+	s.auth.DeleteAll()
+	if viaSession {
+		s.startSession(w, r, incoming.Web.Auth.Username)
+	}
+	s.recordSecurity(r, "password_changed", incoming.Web.Auth.Username, "admin password updated", true)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 func verifyAdminToken(r *http.Request, cfg *config.Config) bool {
 	token := extractToken(r)
-	return token != "" && cfg.Web.Auth.Token != "" && token == cfg.Web.Auth.Token
+	return token != "" && cfg.Web.Auth.Token != "" && constantTimeEqual(token, cfg.Web.Auth.Token)
 }
 
 func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {

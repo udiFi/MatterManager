@@ -660,17 +660,30 @@ intended only for `/api/platform/*` and `/api/ws`.
 - While no password is set, port 8787 is open for creating one: make the first
   login from the local network and do not expose the panel to the internet
   before configuring it.
+- Passwords are hashed with PBKDF2-HMAC-SHA256 (210 000 iterations, random
+  16-byte salt) without external dependencies; hashes with a lower iteration
+  count are still verified and upgraded on the next successful login. Password
+  comparisons are constant-time.
 - The API token is generated automatically; comparison is constant-time. In
   token mode login is possible with the master token, which is not stored in
   `localStorage` and does not appear in inline code (CSP `script-src 'self'`).
+- Sessions use 256-bit random tokens in an `HttpOnly`, `SameSite=Lax` cookie
+  (`Secure` when served over HTTPS or `X-Forwarded-Proto: https`), expire after
+  12 hours and are capped at 64. Changing the password revokes every other
+  session and rotates the current browser session.
+- Failed logins and wrong current-password attempts are rate limited per IP
+  (12 attempts per 5 minutes → `429`); login, lockout and password changes are
+  recorded in the security journal.
 - RBAC roles: `viewer` only reads, `operator` changes configuration and manages
   devices, `admin` additionally manages API keys, backups and plugins. Missing
   permissions return `403` and an `access_denied` event in the security log.
 - `rmk_...` API keys are stored in `data/platform.json` only as SHA-256; the
   plaintext key is shown once. A revoked/expired key is rejected with `401`.
   Plugin `env` values are masked for non-`admin` users.
-- CSP, `frame-ancestors 'none'`, `nosniff`, `no-referrer`; mutating requests to
-  `/api/platform/*` and `/api/*` are protected by same-origin/CSRF checks.
+- CSP, `frame-ancestors 'none'`, `nosniff`, `no-referrer` and `Cache-Control:
+  no-store` on `/api/*`; mutating requests to `/api/platform/*`, `/api/*`,
+  login/logout and the WebSocket handshake are protected by same-origin/CSRF
+  checks that parse and compare the `Origin` scheme, host and port.
 - Backups: archive ≤ 16 MiB, file ≤ 4 MiB, unpacked size ≤ 16 MiB; import
   verifies gzip/tar, the entry allowlist, the manifest and SHA-256.
 - Plugins are external processes with the daemon's privileges (usually root on
