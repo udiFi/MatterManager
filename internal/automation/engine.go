@@ -57,14 +57,14 @@ type RunRecord struct {
 }
 
 type condState struct {
-	mu      sync.Mutex
-	active  bool
-	timer   *time.Timer
-	firedAt int64
+	mu     sync.Mutex
+	active bool
+	timer  *time.Timer
 }
 
 type schedState struct {
 	next time.Time
+	spec string
 }
 
 // Engine evaluates and runs platform automations.
@@ -75,14 +75,18 @@ type Engine struct {
 	cfgFn   func() *config.Config
 	log     *logging.Logger
 
-	mu       sync.Mutex
-	cond     map[string]*condState
-	schedule map[string]*schedState
-	runs     []RunRecord
-	runSeq   int64
-	cancel   context.CancelFunc
-	storeUn  func()
-	wg       sync.WaitGroup
+	mu            sync.Mutex
+	cond          map[string]*condState
+	schedule      map[string]*schedState
+	cooldown      map[string]int64 // automation id -> last trigger time (unix ms)
+	runs          []RunRecord
+	runSeq        int64
+	runsPath      string
+	statePath     string
+	runsFileLines int
+	cancel        context.CancelFunc
+	storeUn       func()
+	wg            sync.WaitGroup
 
 	subMu   sync.Mutex
 	subs    map[int]chan RunRecord
@@ -95,7 +99,7 @@ func New(store *state.Store, runner *actions.Runner, db *platform.Store, cfgFn f
 	if log == nil {
 		log = logging.New(logging.NewSink(logging.LevelError), "automation")
 	}
-	return &Engine{
+	e := &Engine{
 		store:    store,
 		actions:  runner,
 		db:       db,
@@ -103,8 +107,11 @@ func New(store *state.Store, runner *actions.Runner, db *platform.Store, cfgFn f
 		log:      log,
 		cond:     map[string]*condState{},
 		schedule: map[string]*schedState{},
+		cooldown: map[string]int64{},
 		subs:     map[int]chan RunRecord{},
 	}
+	e.initPersistence()
+	return e
 }
 
 // Start subscribes to state changes and starts the schedule ticker.
@@ -397,14 +404,16 @@ func (e *Engine) evaluate(a platform.Automation, tr platform.AutomationTrigger, 
 		if !filters.EvalCondition(*tr.Condition, e.store) {
 			return
 		}
-		cs.mu.Lock()
 		cooldown := time.Duration(cur.CooldownMs) * time.Millisecond
-		if cooldown > 0 && cs.firedAt > 0 && time.Since(time.UnixMilli(cs.firedAt)) < cooldown {
-			cs.mu.Unlock()
+		e.mu.Lock()
+		last := e.cooldown[cur.ID]
+		if cooldown > 0 && last > 0 && time.Since(time.UnixMilli(last)) < cooldown {
+			e.mu.Unlock()
 			return
 		}
-		cs.firedAt = time.Now().UnixMilli()
-		cs.mu.Unlock()
+		e.cooldown[cur.ID] = time.Now().UnixMilli()
+		e.saveStateLocked()
+		e.mu.Unlock()
 		ctx := template.Context{
 			Value:   change.Value,
 			Prev:    change.Prev,
@@ -473,6 +482,20 @@ func nextSchedule(tr platform.AutomationTrigger, now time.Time) time.Time {
 	return time.Time{}
 }
 
+// missedGrace is how late a persisted schedule may be after a restart and
+// still run once as a catch-up. Older misses are skipped and rescheduled.
+const missedGrace = time.Hour
+
+// scheduleSpec fingerprints a schedule trigger so that a persisted next-run
+// time is discarded when the trigger definition was edited while stopped.
+func scheduleSpec(tr platform.AutomationTrigger) string {
+	days := make([]string, len(tr.Days))
+	for i, d := range tr.Days {
+		days[i] = fmt.Sprintf("%d", d)
+	}
+	return fmt.Sprintf("every=%d;at=%s;days=%s", tr.EverySec, strings.TrimSpace(tr.At), strings.Join(days, ","))
+}
+
 // tick checks schedules at the supplied time. The background loop calls it
 // every second; tests call it directly.
 func (e *Engine) tick(now time.Time) {
@@ -487,15 +510,33 @@ func (e *Engine) tick(now time.Time) {
 			}
 			key := fmt.Sprintf("%s#%d", a.ID, idx)
 			active[key] = true
+			spec := scheduleSpec(tr)
 			e.mu.Lock()
 			ss := e.schedule[key]
+			dirty := false
 			if ss == nil {
-				ss = &schedState{next: nextSchedule(tr, now)}
+				ss = &schedState{next: nextSchedule(tr, now), spec: spec}
 				e.schedule[key] = ss
-			}
-			due := !ss.next.IsZero() && !now.Before(ss.next)
-			if due {
+				dirty = true
+			} else if ss.spec != spec {
+				// Brand-new schedule or its definition changed: discard any
+				// persisted next time and start from the current definition.
 				ss.next = nextSchedule(tr, now)
+				ss.spec = spec
+				dirty = true
+			}
+			due := false
+			if !ss.next.IsZero() && !now.Before(ss.next) {
+				if late := now.Sub(ss.next); late > missedGrace {
+					e.log.Warnf("automation %s schedule %s missed by %s, skipping catch-up", a.ID, key, late.Round(time.Second))
+				} else {
+					due = true
+				}
+				ss.next = nextSchedule(tr, now)
+				dirty = true
+			}
+			if dirty {
+				e.saveStateLocked()
 			}
 			e.mu.Unlock()
 			if !due {
@@ -514,10 +555,15 @@ func (e *Engine) tick(now time.Time) {
 		}
 	}
 	e.mu.Lock()
+	dirty := false
 	for key := range e.schedule {
 		if !active[key] {
 			delete(e.schedule, key)
+			dirty = true
 		}
+	}
+	if dirty {
+		e.saveStateLocked()
 	}
 	e.mu.Unlock()
 }
@@ -628,6 +674,7 @@ func (e *Engine) execute(a platform.Automation, trigger string, ctx template.Con
 	if len(e.runs) > maxRuns {
 		e.runs = e.runs[:maxRuns]
 	}
+	e.persistRunLocked(rec)
 	e.mu.Unlock()
 
 	if e.db != nil {

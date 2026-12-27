@@ -39,6 +39,7 @@ type Config struct {
 	LogLevel  string             `json:"logLevel"`
 	Router    RouterConfig       `json:"router"`
 	Web       WebConfig          `json:"web"`
+	History   HistoryConfig      `json:"history"`
 	Matter    MatterConfig       `json:"matter"`
 	Endpoints []Endpoint         `json:"endpoints"`
 	Devices   []Device           `json:"devices"`
@@ -87,6 +88,19 @@ type AuthConfig struct {
 	PasswordHash string `json:"passwordHash"`
 	Token        string `json:"token"`
 }
+
+// HistoryConfig controls persistence of the latest state values and numeric
+// sensor history in data/history.jsonl next to platform.json. MaxSamples and
+// RetainDays are applied on reload; toggling Enabled takes effect on restart.
+type HistoryConfig struct {
+	Enabled     *bool `json:"enabled,omitempty"`
+	MaxSamples  int   `json:"maxSamples,omitempty"`  // 0 = default 240
+	RetainDays  int   `json:"retainDays,omitempty"`  // 0 = keep indefinitely
+	MaxLogBytes int   `json:"maxLogBytes,omitempty"` // 0 = default 2 MiB
+}
+
+// IsEnabled reports whether persistence is enabled (default true).
+func (h HistoryConfig) IsEnabled() bool { return h.Enabled == nil || *h.Enabled }
 
 type MatterConfig struct {
 	Enabled       bool   `json:"enabled"`
@@ -433,6 +447,12 @@ func Default() *Config {
 				Username: "admin",
 			},
 		},
+		History: HistoryConfig{
+			Enabled:     &t,
+			MaxSamples:  240,
+			RetainDays:  7,
+			MaxLogBytes: 2 << 20,
+		},
 		Matter: MatterConfig{
 			Enabled: true,
 			Mode:    "sidecar",
@@ -656,6 +676,15 @@ func Validate(cfg *Config) (errors []string, warnings []string) {
 	}
 	if cfg.Web.Auth.Mode == "token" && cfg.Web.Auth.Token == "" {
 		addErr("web.auth.token: required when mode=token")
+	}
+	if cfg.History.MaxSamples < 0 || cfg.History.MaxSamples > 100000 {
+		addErr("history.maxSamples: must be 0..100000")
+	}
+	if cfg.History.RetainDays < 0 || cfg.History.RetainDays > 3650 {
+		addErr("history.retainDays: must be 0..3650")
+	}
+	if cfg.History.MaxLogBytes < 0 || cfg.History.MaxLogBytes > 64<<20 {
+		addErr("history.maxLogBytes: must be 0..67108864")
 	}
 
 	m := cfg.Matter

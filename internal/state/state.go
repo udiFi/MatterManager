@@ -36,19 +36,32 @@ type Change struct {
 }
 
 type Store struct {
-	mu      sync.RWMutex
-	values  map[string]Entry
-	history map[string][]Sample
-	subs    map[int]chan Change
-	nextID  int
-	updated int64
+	mu        sync.RWMutex
+	compactMu sync.Mutex
+	values    map[string]Entry
+	history   map[string][]Sample
+	subs      map[int]chan Change
+	nextID    int
+	updated   int64
+	limit     int
+	maxAge    time.Duration
+	persist   *persister
 }
 
 func New() *Store {
+	return newStore(historyLimit, 0)
+}
+
+func newStore(limit int, maxAge time.Duration) *Store {
+	if limit <= 0 {
+		limit = historyLimit
+	}
 	return &Store{
 		values:  map[string]Entry{},
 		history: map[string][]Sample{},
 		subs:    map[int]chan Change{},
+		limit:   limit,
+		maxAge:  maxAge,
 	}
 }
 
@@ -91,15 +104,14 @@ func (s *Store) Set(topic string, value any, source string) bool {
 	}
 
 	entry := Entry{Value: value, TS: now, Source: source}
+	f, numeric := toFloat(value)
+	needCompact := false
 	s.mu.Lock()
 	s.values[topic] = entry
 	s.updated = now
-	if f, ok := toFloat(value); ok {
+	if numeric {
 		series := append(s.history[topic], Sample{TS: now, Value: f})
-		if len(series) > historyLimit {
-			series = series[len(series)-historyLimit:]
-		}
-		s.history[topic] = series
+		s.history[topic] = s.trimSeriesLocked(series, now)
 	}
 	change := Change{Topic: topic, Value: value, Prev: prev.Value, TS: now, Source: source}
 	for _, ch := range s.subs {
@@ -108,8 +120,47 @@ func (s *Store) Set(topic string, value any, source string) bool {
 		default:
 		}
 	}
+	if s.persist != nil {
+		// Append under the store lock so the on-disk order matches the
+		// in-memory order of concurrent writers.
+		if line, err := marshalRecord(historyRecord{TS: now, Topic: topic, Value: value, Source: source, Sample: numeric}); err == nil {
+			if compact, err := s.persist.append(line); err == nil && compact {
+				needCompact = true
+			}
+		}
+	}
 	s.mu.Unlock()
+	if needCompact {
+		s.compact()
+	}
 	return true
+}
+
+// trimSeriesLocked drops samples older than maxAge and keeps at most limit
+// samples. Callers must hold s.mu for writing or reading.
+func (s *Store) trimSeriesLocked(series []Sample, now int64) []Sample {
+	trimmed := false
+	if s.maxAge > 0 && len(series) > 0 {
+		cutoff := now - s.maxAge.Milliseconds()
+		drop := 0
+		for drop < len(series) && series[drop].TS < cutoff {
+			drop++
+		}
+		if drop > 0 {
+			series = series[drop:]
+			trimmed = true
+		}
+	}
+	if len(series) > s.limit {
+		series = series[len(series)-s.limit:]
+		trimmed = true
+	}
+	if trimmed {
+		out := make([]Sample, len(series))
+		copy(out, series)
+		return out
+	}
+	return series
 }
 
 func toFloat(v any) (float64, bool) {

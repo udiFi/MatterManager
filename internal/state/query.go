@@ -88,12 +88,18 @@ func (s *Store) SeriesQuery(topic string, since, until int64, maxPoints int) Ser
 // Delete removes a topic and its history. It does not emit a change event.
 func (s *Store) Delete(topic string) bool {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	_, existed := s.values[topic]
 	delete(s.values, topic)
 	delete(s.history, topic)
 	if existed {
 		s.updated = nowMillis()
+	}
+	persistent := s.persist != nil
+	s.mu.Unlock()
+	if existed && persistent {
+		// Rewrite the log so the deleted topic does not come back after a
+		// restart.
+		s.compact()
 	}
 	return existed
 }

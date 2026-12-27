@@ -102,6 +102,23 @@ func Run(opts Options) error {
 		a.log.Warnf("platform: %s", warning)
 	}
 
+	if cfg.History.IsEnabled() {
+		historyPath := filepath.Join(filepath.Dir(platformPath), "history.jsonl")
+		persisted, err := state.OpenHistory(state.PersistOptions{
+			Path:       historyPath,
+			MaxSamples: cfg.History.MaxSamples,
+			MaxAge:     time.Duration(cfg.History.RetainDays) * 24 * time.Hour,
+			MaxBytes:   int64(cfg.History.MaxLogBytes),
+		})
+		if err != nil {
+			a.log.Warnf("history persistence disabled: %v", err)
+		} else {
+			a.store = persisted
+			a.log.Infof("history: %s", historyPath)
+		}
+	}
+	defer func() { _ = a.store.Close() }()
+
 	a.httpEngine = httpengine.New()
 	a.actions = actions.New(cfg, a.store, logging.New(a.sink, "actions"))
 	a.filters = filters.New(cfg, a.store, a.actions, logging.New(a.sink, "filters"))
@@ -269,6 +286,9 @@ func (a *App) reload(cfg *config.Config) error {
 	}
 	if a.relays != nil {
 		a.relays.UpdateConfig(cfg)
+	}
+	if a.store != nil {
+		a.store.SetLimits(cfg.History.MaxSamples, time.Duration(cfg.History.RetainDays)*24*time.Hour)
 	}
 	if a.web != nil {
 		a.web.Reconfigure(cfg)

@@ -225,6 +225,10 @@ saving.
 | `web.auth.mode` | `password` `token` `none` | login |
 | `web.actionsEnabled` | bool | allow actions from the panel |
 | `web.allowRemoteConfig` | bool | allow config changes from non-loopback |
+| `history.enabled` | bool (default `true`) | persist state values and numeric history to `data/history.jsonl` |
+| `history.maxSamples` | number (default 240, 0 = default) | samples kept per topic in memory and on disk |
+| `history.retainDays` | number (default 7, 0 = unlimited) | drop samples older than this many days |
+| `history.maxLogBytes` | number (default 2 MiB) | JSONL log size that triggers compaction |
 | `matter.enabled/mode` | `sidecar` | enable the bridge |
 | `matter.passcode/discriminator` | 1…99999998 / 0…4095 | pairing |
 | `matter.port/controlPort` | 5540 / 8790 | Matter / local control |
@@ -479,7 +483,10 @@ relay groups, plugins, API keys and the security log are stored in
 `data/platform.json` (atomic writes, `.bak` backup, recovery from `.bak`, and
 quarantine of a corrupted file). The data directory can be overridden with the
 `RM_DATA_DIR` environment variable; backups are stored in the adjacent
-`backups/` directory.
+`backups/` directory. State values and numeric history are persisted in
+`data/history.jsonl` (append-only JSONL, compacted by size and pruned by
+retention), automation run history in `data/automation-runs.jsonl` and
+automation cooldowns/schedule cursors in `data/automation-state.json`.
 
 - **Platform storage** — `data/platform.json` with schema version 1 and a
   warnings log; `PUT /api/config` still works with `config.json`.
@@ -500,7 +507,10 @@ quarantine of a corrupted file). The data directory can be overridden with the
   per-member report.
 - **Automation Engine** — state triggers (with `forMs` and cooldown) and
   schedules (`everySec` up to 7 days or `at: "HH:MM"` + weekdays), steps
-  `action`/`http`/`set`, manual runs, history and events.
+  `action`/`http`/`set`, manual runs, history and events. The last 200 runs,
+  cooldown timestamps and schedule next-run cursors survive restarts; a
+  schedule missed during downtime by up to one hour runs once as a catch-up,
+  older misses are skipped and rescheduled.
 - **Network Manager** — interfaces, routes, neighbors, DNS and ping; a missing
   system utility is reported honestly (`available:false`/`error`) instead of
   being replaced by a fake result.
@@ -775,6 +785,9 @@ internal/logging/       daemon logs
 internal/app/           application wiring and lifecycle
 matter-sidecar/         Matter bridge + controller (Node.js + matter.js)
 data/platform.json      platform data (created at runtime)
+data/history.jsonl      persisted state values and numeric history
+data/automation-runs.jsonl   last automation runs
+data/automation-state.json   automation cooldowns and schedule cursors
 data/backups/           platform backups
 deploy/                 OpenWrt/Entware init scripts, systemd
 docs/API.md             full API, WS, roles and storage documentation
