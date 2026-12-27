@@ -43,6 +43,23 @@ func (e *Engine) initPersistence() {
 	e.loadState()
 }
 
+// ReloadPersistence re-reads the run log and state file from disk, replacing
+// in-memory runs, cooldowns and schedule state. It is used after restoring a
+// backup; callers should Stop the engine first and Start it afterwards.
+func (e *Engine) ReloadPersistence() {
+	if e.db == nil {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.runs = nil
+	e.runSeq = 0
+	e.runsFileLines = 0
+	e.cooldown = map[string]int64{}
+	e.schedule = map[string]*schedState{}
+	e.initPersistence()
+}
+
 func (e *Engine) loadRuns() {
 	f, err := os.Open(e.runsPath)
 	if err != nil {

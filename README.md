@@ -460,7 +460,11 @@ with hints.
 - Pairing data (keys, fabrics) is stored in `matter.storagePath`. Deleting the
   directory performs a factory reset; after changing the
   passcode/discriminator the device must be paired again (old fabrics remain
-  valid).
+  valid). Backup archives include this directory (excluding `matter.lock` and
+  `matter.pid`); restoring a backup that contains Matter storage stops the
+  sidecar, swaps the directory and starts it again. Restoring such an archive
+  requires the current `matter.storagePath` to resolve to the same directory
+  that was backed up.
 - Limitations: Matter clusters support only the listed types; writes are
   available for `switch`/`outlet` (via `write.action` or
   `write.device`/`write.control`) and buttons. Numeric sensors (`number`) are
@@ -487,6 +491,8 @@ quarantine of a corrupted file). The data directory can be overridden with the
 `data/history.jsonl` (append-only JSONL, compacted by size and pruned by
 retention), automation run history in `data/automation-runs.jsonl` and
 automation cooldowns/schedule cursors in `data/automation-state.json`.
+Automatic backup settings (`auto`, `intervalHours`, `keep`, `lastAutoAt`,
+`lastOk`, `lastError`) are stored in `data/platform.json` under `backup`.
 
 - **Platform storage** — `data/platform.json` with schema version 1 and a
   warnings log; `PUT /api/config` still works with `config.json`.
@@ -516,11 +522,20 @@ automation cooldowns/schedule cursors in `data/automation-state.json`.
   being replaced by a fake result.
 - **Diagnostics** — health checks, system information, logs, a JSON report and
   a self-test.
-- **Backup Manager** — `tar.gz` with `manifest.json` (SHA-256),
-  `config/config.json` and `platform/platform.json`; create, list, download,
-  import, verify and atomic restore with a `*.pre-restore-<unixSec>` copy;
-  limits: archive ≤ 16 MiB, file ≤ 4 MiB, unpacked size ≤ 16 MiB; automatic
-  rotation keeps the 10 latest automatic backups.
+- **Backup Manager** — `tar.gz` with `manifest.json` (manifest v2, SHA-256).
+  Archives contain `config/config.json`, `platform/platform.json`, and when
+  present `data/history.jsonl`, `data/automation-runs.jsonl`,
+  `data/automation-state.json` and the Matter storage tree under `matter/`
+  (transient `matter.lock`/`matter.pid` files are skipped). Manifest v1
+  archives (config + platform) remain readable and restorable. Create, list,
+  download, import, verify and atomic restore; current files are kept as
+  `*.pre-restore-<unixSec>` and the previous Matter storage directory as
+  `<storage>.pre-restore-<unixSec>`. Restore reloads config, platform store,
+  history, automation runtime state, backup settings and restarts the Matter
+  sidecar. A background scheduler creates automatic backups (`auto`,
+  `intervalHours` 1…720, default 24) and rotation keeps the configured number
+  of `backup-*.tar.gz` archives (`keep` 1…100, default 10); limits: archive
+  ≤ 16 MiB, file ≤ 4 MiB, unpacked size ≤ 16 MiB.
 - **Plugin System** — external processes: JSON payload on stdin, stdout/stderr
   limited to 64 KiB, timeout 100…120000 ms (0 → 10000), `env` environment,
   `command` as a string (shell) or an argv array, invocation history and
@@ -655,8 +670,8 @@ intended only for `/api/platform/*` and `/api/ws`.
 
 ## Security
 
-- Password — PBKDF2-SHA256, 120,000 iterations; sessions in memory, HttpOnly
-  cookie, 12 hours; rate limits on login and password setup.
+- Sessions are kept in memory with an HttpOnly cookie and 12-hour TTL; login
+  and password setup are rate limited.
 - While no password is set, port 8787 is open for creating one: make the first
   login from the local network and do not expose the panel to the internet
   before configuring it.
@@ -685,7 +700,14 @@ intended only for `/api/platform/*` and `/api/ws`.
   login/logout and the WebSocket handshake are protected by same-origin/CSRF
   checks that parse and compare the `Origin` scheme, host and port.
 - Backups: archive ≤ 16 MiB, file ≤ 4 MiB, unpacked size ≤ 16 MiB; import
-  verifies gzip/tar, the entry allowlist, the manifest and SHA-256.
+  verifies gzip/tar, the entry allowlist, the manifest and SHA-256. Matter
+  entry names are validated component by component (no `..`, absolute paths,
+  backslashes, drive prefixes or Windows device names); restore refuses to
+  replace a Matter storage directory that is a filesystem root or contains the
+  config/platform/data locations, and refuses archives whose stored
+  `matter.storagePath` does not match the current one. Backup schedule changes
+  are logged as `backup_settings_updated`; automatic runs log `backup_created`
+  or `backup_auto_failed`.
 - Plugins are external processes with the daemon's privileges (usually root on
   a router); stdin receives JSON, stdout/stderr are limited to 64 KiB, and the
   timeout is 100…120000 ms.
@@ -797,7 +819,7 @@ internal/sensors/       sensor registry, calibration and history
 internal/relays/        relays, outlets and relay groups
 internal/automation/    state/schedule triggers, runs and history
 internal/netmgr/        interfaces, routes, neighbors, DNS, ping
-internal/backup/        tar.gz + SHA-256 manifest, import, restore
+internal/backup/        tar.gz + SHA-256 manifest, restore, scheduler, rotation
 internal/plugins/       external plugin processes and invocation history
 internal/diagnostics/   health, system, logs, report, self-test
 internal/logging/       daemon logs

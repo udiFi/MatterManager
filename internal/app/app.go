@@ -131,6 +131,8 @@ func Run(opts Options) error {
 	a.plugins = plugins.New(a.platform, logging.New(a.sink, "plugins"))
 	a.network = netmgr.New()
 	a.backup = backup.New(filepath.Join(filepath.Dir(platformPath), "backups"), opts.ConfigPath, platformPath, Version)
+	a.backup.SetStore(a.platform)
+	a.backup.SetMatterStorage(matter.ResolvePath(cfg, cfg.Matter.StoragePath))
 	a.diagnostics = diagnostics.New(diagnostics.Options{
 		Version:    Version,
 		Started:    a.started,
@@ -161,6 +163,9 @@ func Run(opts Options) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
+	if a.backup != nil {
+		go a.backup.RunScheduler(ctx)
+	}
 	a.collector.Start(ctx)
 	a.devices.Start()
 	a.filters.Start()
@@ -263,8 +268,9 @@ func (a *App) currentConfig() *config.Config {
 	return a.cfg
 }
 
-// reload applies a new configuration to every component.
-func (a *App) reload(cfg *config.Config) error {
+// applyConfig applies a new configuration to every component except the Matter
+// sidecar. Restore uses it to update configuration before restarting Matter.
+func (a *App) applyConfig(cfg *config.Config) {
 	a.mu.Lock()
 	a.cfg = cfg
 	a.mu.Unlock()
@@ -290,9 +296,17 @@ func (a *App) reload(cfg *config.Config) error {
 	if a.store != nil {
 		a.store.SetLimits(cfg.History.MaxSamples, time.Duration(cfg.History.RetainDays)*24*time.Hour)
 	}
+	if a.backup != nil {
+		a.backup.SetMatterStorage(matter.ResolvePath(cfg, cfg.Matter.StoragePath))
+	}
 	if a.web != nil {
 		a.web.Reconfigure(cfg)
 	}
+}
+
+// reload applies a new configuration to every component.
+func (a *App) reload(cfg *config.Config) error {
+	a.applyConfig(cfg)
 	if a.matter != nil {
 		a.matter.Configure(cfg, fmt.Sprintf("http://127.0.0.1:%d", cfg.Web.Port))
 	}
@@ -301,28 +315,74 @@ func (a *App) reload(cfg *config.Config) error {
 }
 
 // restoreBackup restores a backup archive and reloads every component. The
-// platform store is reloaded in place so engines keep observing restored data.
+// platform store, history, automation persistence and Matter sidecar are
+// reloaded in place so long-lived engines observe restored data.
 func (a *App) restoreBackup(name string) (backup.RestoreResult, error) {
 	if a.backup == nil {
 		return backup.RestoreResult{}, fmt.Errorf("backup manager is not available")
 	}
+	apiBase := func(cfg *config.Config) string {
+		return fmt.Sprintf("http://127.0.0.1:%d", cfg.Web.Port)
+	}
+	// Stop writers before swapping files, especially the Matter storage tree.
+	if a.matter != nil {
+		a.matter.StopAndWait(3 * time.Second)
+	}
+	if a.automation != nil {
+		a.automation.Stop()
+	}
+	resume := func() {
+		if a.automation != nil {
+			a.automation.Start()
+		}
+		if a.matter != nil {
+			a.matter.Configure(a.currentConfig(), apiBase(a.currentConfig()))
+		}
+	}
 	res, err := a.backup.Restore(name)
 	if err != nil {
+		resume()
 		return res, err
 	}
 	cfg, err := config.Load(a.opts.ConfigPath)
 	if err != nil {
+		resume()
 		return res, fmt.Errorf("files restored, but config reload failed: %w", err)
 	}
 	cfg.Path = a.opts.ConfigPath
-	if err := a.reload(cfg); err != nil {
-		return res, fmt.Errorf("files restored, but component reload failed: %w", err)
+	// Reload history before applyConfig: applyConfig calls SetLimits, which
+	// compacts the in-memory store and would overwrite the restored history
+	// file with the pre-restore values.
+	if a.store != nil && cfg.History.IsEnabled() {
+		historyPath := filepath.Join(filepath.Dir(a.platformPath), "history.jsonl")
+		if err := a.store.ReloadHistory(state.PersistOptions{
+			Path:       historyPath,
+			MaxSamples: cfg.History.MaxSamples,
+			MaxAge:     time.Duration(cfg.History.RetainDays) * 24 * time.Hour,
+			MaxBytes:   int64(cfg.History.MaxLogBytes),
+		}); err != nil {
+			resume()
+			return res, fmt.Errorf("files restored, but history reload failed: %w", err)
+		}
 	}
+	a.applyConfig(cfg)
 	if a.platform != nil {
 		if err := a.platform.Reload(); err != nil {
+			resume()
 			return res, fmt.Errorf("config reloaded, but platform store reload failed: %w", err)
 		}
 	}
+	if a.automation != nil {
+		a.automation.ReloadPersistence()
+		a.automation.Start()
+	}
+	if a.backup != nil {
+		a.backup.ReloadSettings()
+	}
+	if a.matter != nil {
+		a.matter.Configure(cfg, apiBase(cfg))
+	}
+	a.log.Infof("backup %s restored from %s", res.Name, a.opts.ConfigPath)
 	return res, nil
 }
 

@@ -164,6 +164,7 @@ API-ключи платформы (`rmk_...`) принимаются **толь�
 | `GET /api/platform/diagnostics/{health,system,logs,report}` | ✔ | ✔ | ✔ |
 | `GET /api/platform/diagnostics/selftest` | — | ✔ | ✔ |
 | `GET /api/platform/backups` | ✔ | ✔ | ✔ |
+| `PUT /api/platform/backups/settings` | — | — | ✔ |
 | `POST /api/platform/backups`, `.../import`, `GET .../download`, `POST .../restore`, `DELETE .../{name}` | — | — | ✔ |
 | `GET /api/platform/plugins` | ✔ (env маскируется) | ✔ (env маскируется) | ✔ |
 | `GET /api/platform/plugins/history`, `/plugins/{id}`, CRUD плагинов, `POST .../invoke` | — | — | ✔ |
@@ -217,7 +218,10 @@ API-ключи платформы (`rmk_...`) принимаются **толь�
 Типовые `kind`: `api_key_created`, `api_key_revoked`, `api_key_rejected`,
 `access_denied`, `device_created`, `device_updated`, `device_deleted`,
 `sensor_updated`, `relay_switched`, `backup_created`, `backup_imported`,
-`backup_restored`, `backup_restore_failed`, `backup_deleted`.
+`backup_restored`, `backup_restore_failed`, `backup_deleted`,
+`backup_settings_updated`, `backup_auto_failed` (автоматический запуск с
+`actor: "scheduler"` пишет `backup_created` при успехе и `backup_auto_failed`
+при ошибке).
 
 Каждая запись журнала также публикуется событием `audit` в SSE/WebSocket.
 
@@ -557,19 +561,35 @@ steps:[{kind:"set"|"http"|"action", action?, topic?, ok, code?, error?, ms?}]}`.
 ## Backup Manager
 
 Каталог хранения — `<каталог platform.json>/backups` (по умолчанию
-`data/backups`). Архив — `tar.gz` с записями `manifest.json`,
-`config/config.json` и (если существует) `platform/platform.json`.
-Манифест:
+`data/backups`). Архив — `tar.gz` с `manifest.json` и файлами. Текущая
+версия манифеста — `2`:
+
+- `config/config.json` (обязательно);
+- `platform/platform.json` (если существует);
+- `data/history.jsonl`, `data/automation-runs.jsonl`,
+  `data/automation-state.json` (если существуют в каталоге данных рядом с
+  `platform.json`);
+- `matter/...` — файлы Matter storage (`matter.storagePath`), кроме
+  временных `matter.lock` и `matter.pid`; символьные ссылки и специальные
+  файлы пропускаются.
+
+Архивы манифеста версии 1 (`config` + `platform`) по-прежнему читаются,
+импортируются и восстанавливаются; записи `data/*` и `matter/*` в манифесте
+v1 запрещены. Манифест:
 
 ```json
 {
   "format": "router-matter-backup",
-  "version": 1,
+  "version": 2,
   "createdAt": 1797856725854,
   "appVersion": "0.1.0",
   "files": [
     {"name": "config/config.json", "size": 1234, "sha256": "<hex>"},
-    {"name": "platform/platform.json", "size": 567, "sha256": "<hex>"}
+    {"name": "platform/platform.json", "size": 567, "sha256": "<hex>"},
+    {"name": "data/history.jsonl", "size": 891, "sha256": "<hex>"},
+    {"name": "data/automation-runs.jsonl", "size": 120, "sha256": "<hex>"},
+    {"name": "data/automation-state.json", "size": 64, "sha256": "<hex>"},
+    {"name": "matter/router-matter/chip.json", "size": 2048, "sha256": "<hex>"}
   ]
 }
 ```
@@ -577,21 +597,40 @@ steps:[{kind:"set"|"http"|"action", action?, topic?, ok, code?, error?, ms?}]}`.
 Ограничения: размер архива ≤ 16 МиБ (`maxArchiveBytes`), каждого файла ≤
 4 МиБ, суммарный распакованный объём ≤ 16 МиБ; имена записей только из
 белого списка; имя бэкапа должно соответствовать
-`^[A-Za-z0-9][A-Za-z0-9._-]*\.tar\.gz$` и не содержать `..`.
+`^[A-Za-z0-9][A-Za-z0-9._-]*\.tar\.gz$` и не содержать `..`. Пути под
+`matter/` проверяются покомпонентно: запрещены `..`, `.`, пустые компоненты,
+абсолютные пути, обратные слэши, `:`, NUL и зарезервированные имена Windows
+(`CON`, `NUL`, `COM1`…); лишние записи и дубликаты отклоняются.
 
 | Метод и путь | Роль | Описание |
 | --- | --- | --- |
-| `GET /api/platform/backups` | viewer | `{backups:[Meta], dir}` (новые первыми; повреждённые — с `valid:false,error`) |
+| `GET /api/platform/backups` | viewer | `{backups:[Meta], dir, settings:SettingsView}` (новые первыми; повреждённые — с `valid:false,error`) |
+| `PUT /api/platform/backups/settings` | admin | сохранить расписание/ротацию, `{ok,settings}` |
 | `POST /api/platform/backups` | admin | создать архив из текущих файлов, `201 {ok,backup}` |
 | `POST /api/platform/backups/import` | admin | импортировать архив из тела запроса |
 | `GET /api/platform/backups/{name}/download` | admin | скачать архив (`application/gzip`, attachment) |
 | `POST /api/platform/backups/{name}/restore` | admin | восстановить архив |
 | `DELETE /api/platform/backups/{name}` | admin | удалить архив |
 
+`SettingsView`: `{auto, intervalHours, keep, lastAutoAt?, lastOk, lastError?,
+nextAutoAt?}`. По умолчанию `auto:false`, `intervalHours:24` (допустимо
+1…720), `keep:10` (допустимо 1…100); настройки хранятся в
+`data/platform.json` в поле `backup`. `PUT` принимает
+`{auto?, intervalHours?, keep?}` (опущенные поля не меняются); выход за
+диапазон или некорректный JSON → `400`. Изменение пишет событие
+`backup_settings_updated`.
+
+Планировщик работает в фоне: при `auto:true` очередной автобэкап запускается
+через `intervalHours` после последней попытки (`lastAutoAt`) или сразу, если
+попыток ещё не было. Результат сохраняется в `lastOk`/`lastError`, в журнал
+безопасности пишется `backup_created` (успех) или `backup_auto_failed`
+(ошибка) с `actor:"scheduler"`; при ошибке следующая попытка — через полный
+интервал. `nextAutoAt` = `lastAutoAt + intervalHours` (если `auto:true`).
+
 Имя при создании: `backup-<UTC YYYYMMDD-HHMMSS>.tar.gz` (при совпадении —
-`-1`, `-2`, ...). Автоматическая ротация хранит `keep=10` последних
-**автоматических** бэкапов (`backup-*.tar.gz`); импортированные
-(`imported-*`) и вручную названные архивы не удаляются автоматически.
+`-1`, `-2`, ...). Ротация хранит последние `keep` **автоматических** бэкапов
+(`backup-*.tar.gz`, по умолчанию 10); импортированные (`imported-*`) и
+вручную названные архивы не удаляются автоматически.
 
 Импорт: тело — сырой gzip/tar архив (`Content-Type: application/gzip` или
 любой); имя берётся из query `name`, иначе из заголовка `X-Backup-Name`,
@@ -599,15 +638,30 @@ steps:[{kind:"set"|"http"|"action", action?, topic?, ok, code?, error?, ms?}]}`.
 заменяется на `imported-...` с уникальным суффиксом. Тело > 16 МиБ → `413
 archive is larger than 16 MiB`. Архив проверяется полностью: gzip, tar, белый
 список записей, манифест, размеры и SHA-256 каждого файла, валидность
-конфигурации и JSON платформы; ошибки → `400`.
+конфигурации, JSON платформы, построчный JSON в `data/*.jsonl` и JSON-объект
+в `data/automation-state.json`; ошибки → `400`.
 
-`Restore`: проверяет архив, сохраняет текущие `config.json` и
-`platform.json` как `<path>.pre-restore-<unixSec>`, атомарно записывает
-восстановленные файлы, затем перезагружает конфигурацию и платформенное
-хранилище (in-place `Store.Reload`) без пересоздания движков. Ответ `200`:
+`Restore`: проверяет архив, сохраняет текущие `config.json`,
+`platform.json`, файлы `data/*` как `<path>.pre-restore-<unixSec>` (при
+совпадении с уже существующим — с суффиксом `-<nano>`), а текущий каталог
+Matter storage переименовывает в `<storage>.pre-restore-<unixSec>`. Новые
+файлы пишутся атомарно; Matter storage сначала собирается во временном
+каталоге рядом и подменяется rename. Если в архиве есть Matter-файлы,
+требуется совпадение `matter.storagePath` из архивного `config.json` с
+текущим каталогом storage; замена корня ФС или каталога, содержащего
+`config.json`, `platform.json` или каталог данных, запрещена (`400`).
+
+В демоне восстановление останавливает sidecar и движок автоматизаций, затем
+перезагружает конфигурацию, платформенное хранилище (in-place
+`Store.Reload`), историю (`ReloadHistory`), `automation-runs.jsonl` /
+`automation-state.json` (`ReloadPersistence`), настройки бэкапов и
+перезапускает sidecar и автоматизации. `data/*` и `matter/*`,
+отсутствующие в архиве, не затрагиваются. Ответ `200`:
 `{ok:true,result:{name,restoredAt,files,configPath,platformPath?,
-platformRestored,appVersion?}}`. Ошибка на этапе записи/перезагрузки —
-`500` (с `result`, если файлы уже частично записаны). Неизвестный файл —
+platformRestored,historyRestored?,automationRestored?,matterRestored?,
+matterStoragePath?,matterFiles?,appVersion?}}`. Ошибка на этапе
+записи/перезагрузки — `500` (с `result`, если файлы уже частично записаны);
+ошибка валидации архива/несовпадение storage — `400`. Неизвестный файл —
 `404`, некорректное имя — `400`/`404` по правилам `safeName`/`Path`.
 `Meta`: `{name,size,createdAt?,appVersion?,files?,valid,imported?,error?}`.
 
@@ -902,11 +956,18 @@ cookie сессии в режиме `password`, `none`).
      "detail": "key key_... role viewer", "ok": true}
   ],
   "controller": {"<nodeId>": "Метка"},
+  "backup": {
+    "auto": true, "intervalHours": 24, "keep": 10,
+    "lastAutoAt": 0, "lastOk": false, "lastError": ""
+  },
   "lastModified": 0
 }
 ```
 
 Поля с пустыми значениями сериализуются с `omitempty` и могут отсутствовать.
+Для `backup` опущенные или нулевые `intervalHours`/`keep` означают значения
+по умолчанию 24 и 10; `auto` по умолчанию выключен. `lastAutoAt` — время
+последней попытки автобэкапа (успешной или нет) в миллисекундах Unix.
 
 Восстановление при открытии (`platform.Open`) и перезагрузке (`Store.Reload`):
 

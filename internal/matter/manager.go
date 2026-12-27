@@ -56,6 +56,7 @@ type Manager struct {
 	stopping  bool
 	gen       int
 	signature string
+	wg        sync.WaitGroup
 }
 
 func New(cfg *config.Config, store *state.Store, log *logging.Logger) *Manager {
@@ -92,6 +93,10 @@ func (m *Manager) Configure(cfg *config.Config, apiBase string) {
 		m.Restart()
 	}
 }
+
+// ResolvePath exposes resolvePath for callers outside this package (the backup
+// manager needs the absolute Matter storage directory).
+func ResolvePath(cfg *config.Config, p string) string { return resolvePath(cfg, p) }
 
 // resolvePath turns a config path into an absolute one, anchored at the
 // directory that holds the configuration file.  This keeps daemons started by
@@ -146,7 +151,11 @@ func (m *Manager) Start(parent context.Context) {
 	gen := m.gen
 	m.mu.Unlock()
 
-	go m.supervise(ctx, gen)
+	m.wg.Add(1)
+	go func() {
+		defer m.wg.Done()
+		m.supervise(ctx, gen)
+	}()
 }
 
 func (m *Manager) Stop() {
@@ -161,6 +170,22 @@ func (m *Manager) Stop() {
 	m.mu.Unlock()
 	if cmd != nil && cmd.Process != nil {
 		_ = cmd.Process.Kill()
+	}
+}
+
+// StopAndWait stops the sidecar supervisor and waits up to timeout for it to
+// exit (including a child that was just being started), so files in the
+// storage directory can be replaced safely.
+func (m *Manager) StopAndWait(timeout time.Duration) {
+	m.Stop()
+	done := make(chan struct{})
+	go func() {
+		m.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(timeout):
 	}
 }
 

@@ -503,6 +503,7 @@ func (s *Server) registerPlatformRoutes(mux *http.ServeMux) {
 
 	// Backup Manager.
 	viewer("GET /api/platform/backups", s.handleBackups)
+	admin("PUT /api/platform/backups/settings", s.handleUpdateBackupSettings)
 	admin("POST /api/platform/backups", s.handleCreateBackup)
 	admin("POST /api/platform/backups/import", s.handleImportBackup)
 	admin("GET /api/platform/backups/{name}/download", s.handleDownloadBackup)

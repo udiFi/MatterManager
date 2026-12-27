@@ -550,7 +550,13 @@
       api("/api/platform/backups"),
     ]);
     if (ov.ok && ov.value && ov.value.actor) P.actor = ov.value.actor;
-    P.data.backups = { backups: data.backups || [], dir: data.dir || "" };
+    const settings = data.settings || null;
+    P.data.backups = { backups: data.backups || [], dir: data.dir || "", settings: settings };
+    if (settings) {
+      P.draft.backupAuto = !!settings.auto;
+      P.draft.backupInterval = String(settings.intervalHours || 24);
+      P.draft.backupKeep = String(settings.keep || 10);
+    }
   }
 
   async function loadPlugins() {
@@ -2432,16 +2438,21 @@
         ["configPath", r.configPath || "—"],
         ["platformPath", r.platformPath || "—"],
         ["platformRestored", r.platformRestored ? "да" : "нет"],
+        ["historyRestored", r.historyRestored ? "да" : "нет"],
+        ["automationRestored", r.automationRestored ? "да" : "нет"],
+        ["matterRestored", r.matterRestored ? "да (" + (r.matterFiles || 0) + " файл.)" : "нет"],
+        ["matterStoragePath", r.matterStoragePath || "—"],
       ])}
     </div>`;
   }
 
   function renderBackups() {
     const admin = isAdmin();
-    const head = sectionHead("Бэкапы", "Backup Manager: архивы tar.gz с manifest.json (SHA-256), создание, импорт (≤ 16 MiB), скачивание, восстановление и удаление.",
+    const head = sectionHead("Бэкапы", "Backup Manager: архивы tar.gz с manifest.json (SHA-256): config, platform, история, автоматизация и Matter storage; создание, импорт (≤ 16 MiB), скачивание, восстановление, удаление и расписание.",
       (admin ? btn("plus", "Создать бэкап", "backup-create", "primary") : "") + btn("refresh-cw", "Обновить", "reload", "ghost"));
     const d = P.data.backups;
     if (!d) return `${head}${secError("backups")}${loadingNote()}`;
+    const st = d.settings || { auto: false, intervalHours: 24, keep: 10 };
     const items = d.backups || [];
     const list = items.map(b => {
       const files = Array.isArray(b.files) ? b.files : [];
@@ -2459,6 +2470,25 @@
         ${fileRows ? `<div class="table-wrap"><table class="pf-table-small"><thead><tr><th>Файл в архиве</th><th>Размер</th><th>SHA-256</th></tr></thead><tbody>${fileRows}</tbody></table></div>` : ""}
       </div>`;
     }).join("");
+    const sAuto = P.draft.backupAuto !== undefined ? !!P.draft.backupAuto : !!st.auto;
+    const sInterval = P.draft.backupInterval !== undefined ? P.draft.backupInterval : String(st.intervalHours || 24);
+    const sKeep = P.draft.backupKeep !== undefined ? P.draft.backupKeep : String(st.keep || 10);
+    const settingsCard = `<div class="card">
+      <div class="card-head"><h3>${icon("clock")}<span>Расписание резервных копий</span>${st.auto ? badge("авто включено", "ok") : badge("авто выключено", "")}</h3></div>
+      ${kvList([
+        ["Последний автозапуск", st.lastAutoAt ? fmtTime(st.lastAutoAt) : "—"],
+        ["Результат", st.lastAutoAt ? (st.lastOk ? "успешно" : "ошибка") : "—"],
+        ["Ошибка", (st.lastAutoAt && !st.lastOk && st.lastError) ? st.lastError : "—"],
+        ["Следующий запуск", st.nextAutoAt ? fmtTime(st.nextAutoAt) : "—"],
+      ])}
+      <div class="pf-form-grid">
+        <label class="field"><span>Автоматические бэкапы</span><input type="checkbox" data-pfu="backupAuto" ${sAuto ? "checked" : ""}${admin ? "" : " disabled"}></label>
+        <label class="field"><span>Интервал, часов (1..720)</span><input type="number" min="1" max="720" data-pfu="backupInterval" value="${esc(String(sInterval))}"${admin ? "" : " disabled"}></label>
+        <label class="field"><span>Хранить последних (1..100)</span><input type="number" min="1" max="100" data-pfu="backupKeep" value="${esc(String(sKeep))}"${admin ? "" : " disabled"}></label>
+      </div>
+      ${admin ? `<div class="pf-item-actions">${btn("save", "Сохранить расписание", "backup-settings", "primary")}</div>` : ""}
+      <p class="pf-note">Автобэкап запускается в фоне по интервалу от последней попытки. При ротации удаляются самые старые автоматические архивы backup-*.tar.gz сверх лимита; ручные и импортированные архивы не затрагиваются.</p>
+    </div>`;
     const file = P.local.backupFile;
     const importCard = admin ? `<div class="card">
       <div class="card-head"><h3>${icon("arrow-up")}<span>Импорт архива</span></h3></div>
@@ -2470,9 +2500,10 @@
         ${btn("arrow-up", "Импортировать", "backup-import", "primary", "", !file)}
         ${file ? `<span class="pf-note">Выбран: ${esc(file.name)} (${esc(bytes(file.size))})</span>` : `<span class="pf-note">Файл не выбран</span>`}
       </div>
-      <p class="pf-note">Архив проверяется по manifest.json (имена файлов config/config.json и platform/platform.json, SHA-256). Максимум 16 MiB.</p>
-    </div>` : note("Импорт, скачивание, восстановление и удаление бэкапов доступны только роли admin. Текущая роль: " + ((P.actor && P.actor.role) || "неизвестна") + ".");
+      <p class="pf-note">Архив проверяется по manifest.json: config/config.json и platform/platform.json, а в версии 2 — history.jsonl, automation-runs.jsonl, automation-state.json и файлы Matter storage (без matter.lock/matter.pid), с проверкой SHA-256. Максимум 16 MiB.</p>
+    </div>` : note("Импорт, скачивание, восстановление, удаление и расписание бэкапов доступны только роли admin. Текущая роль: " + ((P.actor && P.actor.role) || "неизвестна") + ".");
     return `${head}${secError("backups")}${renderBackupResult()}
+      ${settingsCard}
       <div class="card">
         <div class="card-head"><h3>${icon("database")}<span>Архивы (${items.length})</span></h3>${d.dir ? badge(d.dir, "") : ""}</div>
         <div class="pf-list">${list || emptyNote("Бэкапов пока нет.")}</div>
@@ -3687,9 +3718,23 @@
         toast("Скачивание: " + r.name, "ok");
         return;
       }
+      case "backup-settings": {
+        const auto = !!dv("backupAuto", false);
+        const intervalHours = intInRange(dv("backupInterval", ""), "Интервал, часов", 1, 720);
+        const keep = intInRange(dv("backupKeep", ""), "Хранить последних", 1, 100);
+        const data = await api("/api/platform/backups/settings", { method: "PUT", body: { auto, intervalHours, keep } });
+        const s = data.settings || {};
+        P.draft.backupAuto = !!s.auto;
+        P.draft.backupInterval = String(s.intervalHours || 24);
+        P.draft.backupKeep = String(s.keep || 10);
+        P.alert = { text: "Расписание бэкапов сохранено", kind: "ok" };
+        toast(P.alert.text, "ok");
+        await reloadSections(["backups", "overview"]);
+        return;
+      }
       case "backup-restore": {
         const name = el.dataset.name || "";
-        if (!window.confirm("Восстановить config/platform из " + name + "? Текущие файлы будут сохранены как *.pre-restore-*.")) return;
+        if (!window.confirm("Восстановить из " + name + "? Будут заменены config, platform, история, состояние автоматизаций и Matter storage (если они есть в архиве). Текущие файлы будут сохранены как *.pre-restore-* и .pre-restore-*.")) return;
         const data = await api("/api/platform/backups/" + encodeURIComponent(name) + "/restore", { method: "POST", body: {} });
         P.local.backupResult = data.result || null;
         P.alert = { text: "Восстановлено из " + name, kind: "ok" };

@@ -310,6 +310,33 @@ func (s *Store) compactErr() error {
 	return s.persist.rewrite(s.snapshotLinesLocked())
 }
 
+// ReloadHistory closes the current persistence log, loads the JSONL file at
+// opts.Path and replaces the in-memory values and series with its contents.
+// Existing subscribers are preserved. It is used after restoring a backup so
+// long-lived engines observe restored history without being re-created.
+func (s *Store) ReloadHistory(opts PersistOptions) error {
+	s.mu.Lock()
+	old := s.persist
+	s.persist = nil
+	s.mu.Unlock()
+	if old != nil {
+		_ = old.close()
+	}
+	fresh, err := OpenHistory(opts)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.values = fresh.values
+	s.history = fresh.history
+	s.updated = fresh.updated
+	s.limit = fresh.limit
+	s.maxAge = fresh.maxAge
+	s.persist = fresh.persist
+	s.mu.Unlock()
+	return nil
+}
+
 // Close flushes and closes the persistence log. It is safe to call on an
 // in-memory store and more than once.
 func (s *Store) Close() error {

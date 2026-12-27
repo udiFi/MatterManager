@@ -163,6 +163,19 @@ type SecurityEvent struct {
 	OK     bool   `json:"ok"`
 }
 
+// BackupSettings controls automatic backups. Omitted values select defaults:
+// auto is off, the interval is 24 hours and 10 automatic archives are kept.
+// LastAutoAt records the last automatic attempt (successful or not) so the
+// scheduler resumes correctly after a restart.
+type BackupSettings struct {
+	Auto          bool   `json:"auto,omitempty"`
+	IntervalHours int    `json:"intervalHours,omitempty"`
+	Keep          int    `json:"keep,omitempty"`
+	LastAutoAt    int64  `json:"lastAutoAt,omitempty"`
+	LastOK        bool   `json:"lastOk,omitempty"`
+	LastError     string `json:"lastError,omitempty"`
+}
+
 // Data is the complete persisted platform document.
 type Data struct {
 	Version      int                   `json:"version"`
@@ -175,6 +188,7 @@ type Data struct {
 	APIKeys      []APIKey              `json:"apiKeys,omitempty"`
 	SecurityLog  []SecurityEvent       `json:"securityLog,omitempty"`
 	Controller   map[string]string     `json:"controller,omitempty"` // node id -> friendly label
+	Backup       BackupSettings        `json:"backup,omitempty"`
 	LastModified int64                 `json:"lastModified,omitempty"`
 }
 

@@ -591,9 +591,48 @@ func (s *Server) handleBackups(w http.ResponseWriter, r *http.Request, _ platfor
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"backups": s.opts.Backup.List(),
-		"dir":     s.opts.Backup.Dir(),
+		"backups":  s.opts.Backup.List(),
+		"dir":      s.opts.Backup.Dir(),
+		"settings": s.opts.Backup.SettingsView(),
 	})
+}
+
+func (s *Server) handleUpdateBackupSettings(w http.ResponseWriter, r *http.Request, actor platformActor) {
+	if s.opts.Backup == nil {
+		writeError(w, http.StatusServiceUnavailable, "backup manager is not available")
+		return
+	}
+	var req struct {
+		Auto          *bool `json:"auto"`
+		IntervalHours *int  `json:"intervalHours"`
+		Keep          *int  `json:"keep"`
+	}
+	if err := readJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
+	cur := s.opts.Backup.Settings()
+	auto := cur.Auto
+	interval := cur.IntervalHours
+	keep := cur.Keep
+	if req.Auto != nil {
+		auto = *req.Auto
+	}
+	if req.IntervalHours != nil {
+		interval = *req.IntervalHours
+	}
+	if req.Keep != nil {
+		keep = *req.Keep
+	}
+	view, err := s.opts.Backup.UpdateSettings(auto, interval, keep)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	detail := fmt.Sprintf("auto=%t intervalHours=%d keep=%d", view.Auto, view.IntervalHours, view.Keep)
+	s.recordSecurity(r, "backup_settings_updated", actor.Name, detail, true)
+	s.platformChanged("backup", "settings updated")
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "settings": view})
 }
 
 func (s *Server) handleCreateBackup(w http.ResponseWriter, r *http.Request, actor platformActor) {

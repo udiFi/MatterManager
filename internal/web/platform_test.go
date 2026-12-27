@@ -100,6 +100,7 @@ func newPlatformEnv(t *testing.T, tweak func(*config.Config)) *platformEnv {
 	auto := automation.New(st, runner, db, cfgFn, log)
 	plug := plugins.New(db, log)
 	back := backup.New(filepath.Join(dir, "backups"), cfgPath, db.Path(), "test-version")
+	back.SetStore(db)
 	diag := diagnostics.New(diagnostics.Options{
 		Version:    "test-version",
 		Started:    time.Now(),
@@ -1572,6 +1573,57 @@ func TestPlatformBackups(t *testing.T) {
 	expectStatus(t, env.request(http.MethodDelete, "/api/platform/backups/imported-one.tar.gz", "", keyHeader(adminKey)), http.StatusOK)
 	expectStatus(t, env.request(http.MethodDelete, "/api/platform/backups/imported-one.tar.gz", "", keyHeader(adminKey)), http.StatusNotFound)
 	expectStatus(t, env.request(http.MethodDelete, "/api/platform/backups/evil.txt", "", keyHeader(adminKey)), http.StatusNotFound)
+}
+
+func TestPlatformBackupSettings(t *testing.T) {
+	env := newPlatformEnv(t, nil)
+	_, operatorKey := env.createKey("op", "operator")
+	_, viewerKey := env.createKey("view", "viewer")
+	_, adminKey := env.createKey("adm", "admin")
+
+	// Defaults are visible to viewers together with the backup list.
+	r := env.request(http.MethodGet, "/api/platform/backups", "", keyHeader(viewerKey))
+	expectStatus(t, r, http.StatusOK)
+	settings := asMap(t, decodeBody(t, r)["settings"], "settings")
+	if settings["auto"] != false || settings["intervalHours"] != float64(24) || settings["keep"] != float64(10) {
+		t.Fatalf("default backup settings = %v", settings)
+	}
+
+	body := `{"auto":true,"intervalHours":6,"keep":5}`
+	for _, key := range []string{viewerKey, operatorKey} {
+		expectStatus(t, env.request(http.MethodPut, "/api/platform/backups/settings", body, keyHeader(key)), http.StatusForbidden)
+	}
+	// Invalid values are rejected.
+	expectStatus(t, env.master(http.MethodPut, "/api/platform/backups/settings", `{"auto":true,"intervalHours":0,"keep":5}`), http.StatusBadRequest)
+	expectStatus(t, env.master(http.MethodPut, "/api/platform/backups/settings", `{"auto":true,"intervalHours":24,"keep":0}`), http.StatusBadRequest)
+	expectStatus(t, env.master(http.MethodPut, "/api/platform/backups/settings", `not json`), http.StatusBadRequest)
+
+	r = env.request(http.MethodPut, "/api/platform/backups/settings", body, keyHeader(adminKey))
+	expectStatus(t, r, http.StatusOK)
+	out := asMap(t, decodeBody(t, r)["settings"], "settings")
+	if out["auto"] != true || out["intervalHours"] != float64(6) || out["keep"] != float64(5) || out["nextAutoAt"] == nil {
+		t.Fatalf("updated settings response = %v", out)
+	}
+	stored := env.db.Snapshot().Backup
+	if !stored.Auto || stored.IntervalHours != 6 || stored.Keep != 5 {
+		t.Fatalf("persisted settings = %+v", stored)
+	}
+	// A partial update keeps omitted fields.
+	r = env.master(http.MethodPut, "/api/platform/backups/settings", `{"keep":7}`)
+	expectStatus(t, r, http.StatusOK)
+	out = asMap(t, decodeBody(t, r)["settings"], "settings")
+	if out["auto"] != true || out["intervalHours"] != float64(6) || out["keep"] != float64(7) {
+		t.Fatalf("partial update = %v", out)
+	}
+	foundAudit := false
+	for _, ev := range env.db.Snapshot().SecurityLog {
+		if ev.Kind == "backup_settings_updated" && ev.OK {
+			foundAudit = true
+		}
+	}
+	if !foundAudit {
+		t.Fatal("backup_settings_updated was not logged")
+	}
 }
 
 // TestPluginHelperProcess is not a real test: it is re-executed as the plugin
