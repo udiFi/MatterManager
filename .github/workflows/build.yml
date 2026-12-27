@@ -114,19 +114,42 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          # Build and test with the latest stable Go so the released binaries
+          # include current standard-library security fixes; go.mod keeps the
+          # minimum supported language version (Go 1.22).
+          go-version: stable
           cache: true
 
-      - name: Shell syntax
+      - name: Shell syntax and ShellCheck
         run: |
           sh -n scripts/build.sh
           sh -n scripts/version.sh
+          sh -n start-server.sh
+          sh -n deploy/entware/S99router-matter
+          sh -n deploy/openwrt/router-matter.init
+          shellcheck --version
+          shellcheck scripts/build.sh scripts/version.sh start-server.sh \
+            deploy/entware/S99router-matter deploy/openwrt/router-matter.init
 
       - name: go vet
         run: go vet ./...
 
+      - name: Staticcheck
+        run: |
+          go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
+          "$(go env GOPATH)/bin/staticcheck" ./...
+
+      - name: govulncheck
+        run: |
+          # v1.6.0 is the version verified against the Go 1.27 standard library.
+          go install golang.org/x/vuln/cmd/govulncheck@v1.6.0
+          "$(go env GOPATH)/bin/govulncheck" ./...
+
       - name: go test
         run: go test ./... -count=1
+
+      - name: go test -race
+        run: go test -race ./... -count=1
 
       - name: JS syntax
         run: |
@@ -161,7 +184,8 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          # Keep cross-compiled binaries on the same patched toolchain as checks.
+          go-version: stable
           cache: true
 
       - name: Build binary

@@ -20,7 +20,7 @@
 # --format env prints: version=..., channel=..., prerelease=..., tag=...
 set -eu
 
-ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 
 CHANNEL="auto"
 RAW_VERSION=""
@@ -221,7 +221,7 @@ if [ -z "$SHA" ]; then
 	SHA=${GITHUB_SHA:-}
 	[ -n "$SHA" ] || SHA=$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || true)
 fi
-SHORT_SHA=$(printf '%s' "$SHA" | tr 'A-Z' 'a-z' | tr -cd '0-9a-z' | cut -c1-7)
+SHORT_SHA=$(printf '%s' "$SHA" | tr '[:upper:]' '[:lower:]' | tr -cd '0-9a-z' | cut -c1-7)
 [ -n "$SHORT_SHA" ] || SHORT_SHA="local"
 
 if [ -z "$RUN" ]; then

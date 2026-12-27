@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"router-matter/internal/actions"
@@ -44,7 +45,8 @@ type Engine struct {
 	subs    map[int]chan Trigger
 	nextSub int
 
-	cancel func()
+	cancel  func()
+	stopped atomic.Bool
 }
 
 func New(cfg *config.Config, store *state.Store, runner *actions.Runner, log *logging.Logger) *Engine {
@@ -60,9 +62,11 @@ func New(cfg *config.Config, store *state.Store, runner *actions.Runner, log *lo
 
 func (e *Engine) UpdateConfig(cfg *config.Config) {
 	e.mu.Lock()
+	old := e.states
 	e.cfg = cfg
 	e.states = map[string]*fstate{}
 	e.mu.Unlock()
+	stopStates(old)
 }
 
 func (e *Engine) Subscribe() (<-chan Trigger, func()) {
@@ -83,6 +87,7 @@ func (e *Engine) Subscribe() (<-chan Trigger, func()) {
 }
 
 func (e *Engine) Start() {
+	e.stopped.Store(false)
 	changes, cancel := e.store.Subscribe(1024)
 	e.cancel = cancel
 	go func() {
@@ -93,17 +98,28 @@ func (e *Engine) Start() {
 }
 
 func (e *Engine) Stop() {
+	e.stopped.Store(true)
 	if e.cancel != nil {
 		e.cancel()
 	}
 	e.mu.Lock()
-	for _, st := range e.states {
-		if st.timer != nil {
-			st.timer.Stop()
-		}
-	}
+	old := e.states
 	e.states = map[string]*fstate{}
 	e.mu.Unlock()
+	stopStates(old)
+}
+
+// stopStates cancels pending forMs timers after the state map was detached.
+func stopStates(states map[string]*fstate) {
+	for _, st := range states {
+		st.mu.Lock()
+		st.active = false
+		if st.timer != nil {
+			st.timer.Stop()
+			st.timer = nil
+		}
+		st.mu.Unlock()
+	}
 }
 
 func (e *Engine) config() *config.Config {
@@ -141,6 +157,10 @@ func (e *Engine) handle(change state.Change) {
 
 func (e *Engine) evaluate(f *config.Filter, change state.Change) {
 	e.mu.Lock()
+	if e.stopped.Load() {
+		e.mu.Unlock()
+		return
+	}
 	st := e.states[f.ID]
 	if st == nil {
 		st = &fstate{}
@@ -148,6 +168,11 @@ func (e *Engine) evaluate(f *config.Filter, change state.Change) {
 	}
 	e.mu.Unlock()
 
+	st.mu.Lock()
+	if e.stopped.Load() {
+		st.mu.Unlock()
+		return
+	}
 	ok := evalCondition(f.When, e.store)
 	if !ok {
 		st.active = false
@@ -155,15 +180,19 @@ func (e *Engine) evaluate(f *config.Filter, change state.Change) {
 			st.timer.Stop()
 			st.timer = nil
 		}
+		st.mu.Unlock()
 		return
 	}
 	if st.active {
+		st.mu.Unlock()
 		return
 	}
 	st.active = true
 
 	fire := func() {
-		if !evalCondition(f.When, e.store) {
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		if !st.active || e.stopped.Load() || !evalCondition(f.When, e.store) {
 			return
 		}
 		cooldown := time.Duration(f.CooldownMs) * time.Millisecond
@@ -175,9 +204,11 @@ func (e *Engine) evaluate(f *config.Filter, change state.Change) {
 	}
 	if f.ForMs > 0 {
 		st.timer = time.AfterFunc(time.Duration(f.ForMs)*time.Millisecond, fire)
-	} else {
-		fire()
+		st.mu.Unlock()
+		return
 	}
+	st.mu.Unlock()
+	fire()
 }
 
 func (e *Engine) fire(f *config.Filter, change state.Change) {

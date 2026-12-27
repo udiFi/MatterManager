@@ -7,7 +7,6 @@ package automation
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
@@ -738,13 +737,4 @@ func (e *Engine) Subscribe() (<-chan RunRecord, func()) {
 		}
 		e.subMu.Unlock()
 	}
-}
-
-// jsonText renders v for logging.
-func jsonText(v any) string {
-	data, err := json.Marshal(v)
-	if err != nil {
-		return "?"
-	}
-	return string(data)
 }

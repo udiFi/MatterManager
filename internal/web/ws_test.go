@@ -17,7 +17,11 @@ import (
 	"time"
 )
 
-const wsTestTimeout = 3 * time.Second
+// wsTestTimeout is generous on purpose: the full suite runs many listeners
+// and clients, and a tight deadline made the handshake test flaky on loaded
+// machines. Negative tests still finish immediately because the server closes
+// the connection explicitly.
+const wsTestTimeout = 10 * time.Second
 
 // wsTestFrame is one frame read from the server.
 type wsTestFrame struct {

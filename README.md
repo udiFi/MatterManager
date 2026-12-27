@@ -701,6 +701,11 @@ Additional checks before a release:
 gofmt -l internal cmd
 go vet ./...
 go test ./... -count=1
+go test -race ./... -count=1
+staticcheck ./...
+govulncheck ./...
+shellcheck scripts/build.sh scripts/version.sh start-server.sh \
+  deploy/entware/S99router-matter deploy/openwrt/router-matter.init
 node --check matter-sidecar/index.js
 node --check internal/web/public/platform.js
 ```
@@ -713,10 +718,11 @@ are static and reproducible. Targets: `amd64`, `386`, `arm64`, `armv7`, `armv6`,
 
 The workflow `.github/workflows/build.yml` runs on a `push` to any branch, on
 `v*` and numeric (`1.2.3`) tags, on `pull_request` and manually
-(`workflow_dispatch`). It runs checks (`go vet`, `go test`, `node --check`,
-shell script syntax), builds Windows `amd64` and all 10 Linux targets, uploads
-artifacts (retained for 14 days) and, for a release, creates a GitHub Release
-with binaries and `SHA256SUMS`.
+(`workflow_dispatch`). It runs checks (`go vet`, `go test`, `go test -race`,
+`staticcheck`, `govulncheck`, `node --check`, ShellCheck and shell script
+syntax) on the latest stable Go toolchain, builds Windows `amd64` and all 10
+Linux targets, uploads artifacts (retained for 14 days) and, for a release,
+creates a GitHub Release with binaries and `SHA256SUMS`.
 
 The channel and version are determined automatically (`scripts/version.sh`):
 

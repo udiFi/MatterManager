@@ -192,7 +192,7 @@ func TestControlProxy(t *testing.T) {
 	}
 	mu.Unlock()
 
-	status, body, err = m.ControllerDiscover(context.Background(), map[string]any{"timeoutMs": 1000})
+	status, _, err = m.ControllerDiscover(context.Background(), map[string]any{"timeoutMs": 1000})
 	if err != nil || status != http.StatusOK {
 		t.Fatalf("ControllerDiscover = %d, %v", status, err)
 	}

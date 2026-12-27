@@ -190,7 +190,7 @@ func readArchive(data []byte) (Manifest, map[string][]byte, error) {
 		default:
 			return manifest, nil, fmt.Errorf("unexpected archive entry %q", hdr.Name)
 		}
-		if hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeRegA {
+		if hdr.Typeflag != tar.TypeReg {
 			return manifest, nil, fmt.Errorf("entry %q is not a regular file", hdr.Name)
 		}
 		if _, dup := files[hdr.Name]; dup {
