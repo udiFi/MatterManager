@@ -3381,7 +3381,7 @@ function matterPairingCodeHtml(code) {
   if (!code) return `<div class="pairing-empty muted small">Код сопряжения пока недоступен</div>`;
   return `<div class="pairing-code-row">
     <code class="pairing-code" tabindex="0" title="Ручной код сопряжения">${esc(code)}</code>
-    <button class="btn small" type="button" data-act="copy-pairing" data-copy="${esc(code)}" title="Скопировать код сопряжения" aria-label="Скопировать код сопряжения">${icon("copy")}<span>Скопировать</span></button>
+    <button class="btn small icon-only pairing-copy" type="button" data-act="copy-pairing" data-copy="${esc(code)}" title="Скопировать код сопряжения" aria-label="Скопировать код сопряжения">${icon("copy")}</button>
   </div>`;
 }
 
@@ -3417,8 +3417,14 @@ function renderDashboardPairing() {
   const info = matterPairingInfo();
   const stateLabel = !info.loaded ? "проверка…" : matterStateLabel(info.state, info.enabled);
   const badges = `<span class="badge ${matterStateBadge(info)}">Matter: ${esc(stateLabel)}</span>${info.commissioned ? `<span class="badge ok">сопряжён</span>` : ""}`;
-  const head = `<div class="dash-card-head dash-pairing-head">
-      <h3>${icon("qr-code")}<span>Подключение к Matter</span></h3>
+  const head = `<div class="dash-pairing-head">
+      <div class="dash-pairing-title">
+        <span class="dash-pairing-icon">${icon("qr-code")}</span>
+        <div>
+          <h3>Подключение к Matter</h3>
+          <p class="dash-pairing-sub">Apple Home · Google Home · Alexa</p>
+        </div>
+      </div>
       <div class="dash-pairing-badges">${badges}</div>
     </div>`;
   const actions = primary => `<div class="dash-pairing-actions">
@@ -3427,7 +3433,7 @@ function renderDashboardPairing() {
     </div>`;
 
   if (info.loaded && !info.enabled) {
-    return `<section class="card dash-pairing">
+    return `<section class="card dash-pairing dash-pairing-simple">
       ${head}
       <p class="dash-pairing-lead">Matter-мост выключен в конфигурации. Включите <code>matter.enabled</code> и перезапустите демон, чтобы появился код сопряжения.</p>
       ${actions("")}
@@ -3438,7 +3444,7 @@ function renderDashboardPairing() {
     const text = info.state === "stopped"
       ? "Matter-мост остановлен." + (err ? " " + err : "")
       : "Matter-мост не запустился: " + (err || "ошибка sidecar");
-    return `<section class="card dash-pairing">
+    return `<section class="card dash-pairing dash-pairing-simple">
       ${head}
       <p class="dash-pairing-lead">${esc(text)}</p>
       ${actions(`<button class="btn small primary" type="button" data-act="matter-restart">${icon("refresh-cw")}<span>Перезапустить мост</span></button>`)}
@@ -3452,32 +3458,37 @@ function renderDashboardPairing() {
     : `<div class="pairing-empty muted small">${!info.loaded ? "Загрузка кода сопряжения…" : (running ? "Код ещё не сформирован — откройте окно сопряжения." : "Код появится, когда мост запустится.")}</div>`;
   const lead = !info.loaded
     ? `Проверяем состояние Matter…`
-    : running
-      ? `Откройте приложение <strong>Matter</strong> (Apple Home, Google Home, Alexa), выберите «Добавить устройство» и отсканируйте QR-код или введите ручной код.`
-      : info.state === "starting"
-        ? `Matter-мост запускается. Код сопряжения появится автоматически, как только sidecar будет готов.`
-        : `Matter-мост ещё не готов. Код сопряжения появится автоматически, когда мост запустится.`;
+    : info.state === "starting"
+      ? `Matter-мост запускается. Код сопряжения появится автоматически, как только sidecar будет готов.`
+      : `Matter-мост ещё не готов. Код сопряжения появится автоматически, когда мост запустится.`;
+  const intro = running
+    ? `<ol class="dash-pairing-steps">
+        <li><span class="dash-pairing-step-n">1</span><span>Откройте приложение <strong>Matter</strong> (Apple Home, Google Home или Alexa)</span></li>
+        <li><span class="dash-pairing-step-n">2</span><span>Выберите «Добавить устройство»</span></li>
+        <li><span class="dash-pairing-step-n">3</span><span>Отсканируйте QR-код или введите ручной код</span></li>
+      </ol>`
+    : `<p class="dash-pairing-lead">${lead}</p>`;
   const commissionedNote = info.commissioned
-    ? `<p class="dash-pairing-hint">Мост уже сопряжён с Matter. Код можно использовать для добавления в другой контроллер (Multi-Admin) или открыть окно сопряжения заново.</p>`
+    ? `<p class="dash-pairing-note">${icon("circle-check")}<span>Мост уже сопряжён с Matter. Код пригодится для добавления в другой контроллер (Multi-Admin) или повторного открытия окна сопряжения.</span></p>`
     : "";
   const primary = running
     ? `<button class="btn small primary" type="button" data-act="matter-commission" title="Сделать мост доступным для сопряжения и обновить код">${icon("qr-code")}<span>Открыть окно сопряжения</span></button>`
     : "";
   return `<section class="card dash-pairing">
+    <div class="dash-pairing-qr">
+      ${qr}
+      <div class="dash-pairing-qr-cap">${!info.loaded ? "Загрузка…" : (running && info.qr ? "Наведите камеру приложения Matter" : "QR-код сопряжения")}</div>
+    </div>
     ${head}
-    <div class="dash-pairing-body">
-      <div class="dash-pairing-qr">
-        ${qr}
-        <div class="dash-pairing-qr-cap">${!info.loaded ? "Загрузка…" : (running && info.qr ? "Наведите камеру приложения Matter" : "QR-код сопряжения")}</div>
-      </div>
-      <div class="dash-pairing-info">
-        <p class="dash-pairing-lead">${lead}</p>
-        <div>
-          <div class="pairing-label">Ручной код сопряжения</div>
-          ${code}
-        </div>
+    <div class="dash-pairing-grid">
+      <div class="dash-pairing-copy">
+        ${intro}
+        <p class="dash-pairing-hint">${icon("info")}<span>Телефон и роутер должны быть в одной сети; нужны IPv6 и mDNS (UDP 5353).</span></p>
         ${commissionedNote}
-        <p class="dash-pairing-hint">Телефон и роутер должны быть в одной сети; нужны IPv6 и mDNS (UDP 5353).</p>
+      </div>
+      <div class="dash-pairing-code-panel">
+        <div class="pairing-label">Ручной код сопряжения</div>
+        ${code}
         ${actions(primary)}
       </div>
     </div>
