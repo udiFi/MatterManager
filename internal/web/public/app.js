@@ -1867,6 +1867,7 @@ function syncDeviceEndpoints(cfg, device, sensors, controls, prevTopics) {
         existing.type = s.type;
         existing.name = s.name || s.id;
         if (s.unit) existing.unit = s.unit;
+        else delete existing.unit;
       } else {
         const ep = {
           id: uniqueEndpointId(cfg.endpoints, device.id + "_" + s.id),
@@ -1875,12 +1876,20 @@ function syncDeviceEndpoints(cfg, device, sensors, controls, prevTopics) {
           topic: topic
         };
         if (s.unit) ep.unit = s.unit;
-        if (s.type === "number") {
-          if (s.min !== null && s.min !== "") ep.min = Number(s.min);
-          if (s.max !== null && s.max !== "") ep.max = Number(s.max);
-          if (s.fractionDigits) ep.fractionDigits = s.fractionDigits;
-        }
         cfg.endpoints.push(ep);
+      }
+      const ep = existing || cfg.endpoints[cfg.endpoints.length - 1];
+      if (s.type === "number") {
+        if (s.min !== null && s.min !== undefined && s.min !== "") ep.min = Number(s.min);
+        else delete ep.min;
+        if (s.max !== null && s.max !== undefined && s.max !== "") ep.max = Number(s.max);
+        else delete ep.max;
+        if (s.fractionDigits) ep.fractionDigits = Number(s.fractionDigits);
+        else delete ep.fractionDigits;
+      } else {
+        delete ep.min;
+        delete ep.max;
+        delete ep.fractionDigits;
       }
     } else if (existing) {
       cfg.endpoints = cfg.endpoints.filter(ep => ep !== existing);
@@ -2169,7 +2178,8 @@ function sensorRowHtml(s, i) {
         <label class="field"><span>Тип Matter</span>
           <select name="s${i}.type">${typeOpt(s.type || "number")}</select></label>
         <label class="field"><span>Единица</span>
-          <input name="s${i}.unit" value="${esc(s.unit)}" placeholder="°C"></label>
+          <input name="s${i}.unit" value="${esc(s.unit)}" placeholder="°C">
+          <small class="hint">Для number: °C/°F/K, %, hPa/bar/psi, lux, W/kW, V, A, Hz, Wh/kWh, m3/h, l/min и др.</small></label>
       </div>
       <div class="dev-grid cols-3">
         <label class="field"><span>Формат ответа</span>

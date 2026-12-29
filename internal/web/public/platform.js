@@ -1264,7 +1264,7 @@
 
   function deviceJsonFields() {
     return `${ta("json", "JSON устройства (формат config.Device)", { span: true, cls: "pf-json", rows: 18 })}` +
-      `<p class="pf-note span-2">id должен соответствовать [a-zA-Z0-9._-]; url — абсолютный http:// или https://. Сервер проверит конфигурацию (config.Validate) и вернёт список ошибок в details. Сенсоры типа number в Matter не публикуются.</p>`;
+      `<p class="pf-note span-2">id должен соответствовать [a-zA-Z0-9._-]; url — абсолютный http:// или https://. Сервер проверит конфигурацию (config.Validate) и вернёт список ошибок в details. Сенсоры типа number публикуются в Matter по unit (температура, %, давление, lux, мощность, напряжение, ток, частота, энергия, поток); без unit или с неподдерживаемой единицей — в skipped.</p>`;
   }
 
   function deviceMetaFields() {
@@ -1308,7 +1308,7 @@
 
   function sensorFields() {
     return `${inp("scale", "Масштаб (scale)", { type: "number", step: "any" })}${inp("offset", "Смещение (offset)", { type: "number", step: "any" })}${inp("min", "Минимум (min)", { type: "number", step: "any", placeholder: "пусто — не менять" })}${inp("max", "Максимум (max)", { type: "number", step: "any", placeholder: "пусто — не менять" })}${inp("fractionDigits", "Дробных знаков (0..10)", { type: "number", min: 0, max: 10 })}${inp("unit", "Единица измерения", { placeholder: "celsius" })}${inp("name", "Название сенсора", { span: true })}
-      <p class="pf-note span-2">scale, offset и fractionDigits передаются всегда; min/max — только если заполнены (очистить min/max через форму нельзя, сервер не поддерживает null). Пустые unit/name очищают поле.</p>`;
+      <p class="pf-note span-2">scale, offset и fractionDigits передаются всегда; min/max — только если заполнены (очистить min/max через форму нельзя, сервер не поддерживает null). Пустые unit/name очищают поле. Для type=number единица unit обязательна для публикации в Matter: °C/°F/K, %, hPa/kPa/Pa/bar/psi/..., lux, W/kW/mW/MW, V/mV/kV, A/mA/kA, Hz/kHz, Wh/kWh/mWh/MWh, m3/h, l/min, l/s, m3/s, gpm, gph.</p>`;
   }
 
   function renderDevices() {
@@ -2159,7 +2159,7 @@
   }
 
   function ctrlDecommissionFields() {
-    return `${inp("id", "ID узла (nodeId)", { span: true, placeholder: "node id из списка узлов" })}${chk("force", "force — удалить локально, даже если远程 decommission не удался")}`;
+    return `${inp("id", "ID узла (nodeId)", { span: true, placeholder: "node id из списка узлов" })}${inp("timeoutMs", "Таймаут, мс (5000..300000)", { type: "number", min: 5000, max: 300000, placeholder: "45000" })}${chk("force", "force — удалить локально, даже если удалённый decommission не удался")}`;
   }
 
   function renderCtrlResultCard() {
@@ -2236,7 +2236,7 @@
       ${skipped.length ? `<div><p class="pf-note">Пропущенные endpoints (${skipped.length})</p><div class="pf-list">${skipped.map(s => `<div class="pf-alert">${icon("triangle-alert")}<div>${esc(typeof s === "string" ? s : JSON.stringify(s))}</div></div>`).join("")}</div></div>` : ""}
       ${epDetails.length ? `<div><p class="pf-note">Endpoint details</p><div class="table-wrap"><table class="pf-table-small"><thead><tr><th>ID</th><th>Type</th><th>Number</th><th>Reachable</th><th>Initialized</th><th>Behaviors</th></tr></thead><tbody>${epDetails.map(e => `<tr><td>${esc(e.id || "")}</td><td>${esc(e.type || "")}</td><td>${esc(e.number != null ? e.number : "")}</td><td>${okBadge(!!e.reachable, "да", "нет")}</td><td>${okBadge(!!e.initialized, "да", "нет")}</td><td>${esc(Array.isArray(e.behaviors) ? e.behaviors.join(", ") : (e.behaviors || ""))}</td></tr>`).join("")}</tbody></table></div></div>` : ""}
       ${btnDetails.length ? `<div><p class="pf-note">Button details</p><div class="table-wrap"><table class="pf-table-small"><thead><tr><th>ID</th><th>Имя</th><th>Number</th><th>Initialized</th></tr></thead><tbody>${btnDetails.map(e => `<tr><td>${esc(e.id || "")}</td><td>${esc(e.name || "")}</td><td>${esc(e.number != null ? e.number : "")}</td><td>${okBadge(!!e.initialized, "да", "нет")}</td></tr>`).join("")}</tbody></table></div></div>` : ""}
-      <p class="pf-note">Ограничения: number-сенсоры в Matter не публикуются; контроллер работает только с узлами через ServerNode.peers (без BLE/Thread); список пропущенных endpoints показывает, что не удалось опубликовать.</p>
+      <p class="pf-note">Ограничения: number-сенсоры публикуются по единице измерения (°C/°F/K, %, давление, lux, мощность, напряжение, ток, частота, энергия, поток); без unit или с неподдерживаемой единицей endpoint попадает в список пропущенных. Контроллер работает только с узлами через ServerNode.peers (без BLE/Thread).</p>
     </div>`;
     const controllerCard = `<div class="card">
       <div class="card-head"><h3>${icon("cpu")}<span>Matter Controller</span>${m.enabled ? badge("sidecar mode", "ok") : badge("выключен", "")}</h3></div>
@@ -3058,6 +3058,7 @@
         const id = trim(v.id);
         if (!id) throw new Error("Укажите ID узла (nodeId)");
         const body = { id, force: !!v.force };
+        if (has(v.timeoutMs)) body.timeoutMs = intInRange(v.timeoutMs, "timeoutMs", 5000, 300000);
         const data = await api("/api/platform/matter/controller/decommission", { method: "POST", body });
         P.local.ctrlResult = { title: "Отключение узла (decommission)", data };
         P.local.ctrlError = "";
@@ -3644,7 +3645,7 @@
           title: "Отключение узла (decommission)",
           intro: "Удаляет узел из контроллера sidecar. force — удалить локально, даже если remote decommission не удался.",
           submitLabel: "Отключить",
-          values: { id: "", force: false },
+          values: { id: "", timeoutMs: "", force: false },
         });
         return;
       }

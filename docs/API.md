@@ -761,12 +761,13 @@ Go-прокси обращается к control API sidecar на
 | `GET /api/platform/matter/controller/nodes` | viewer | без тела; таймаут прокси 10 с |
 | `POST /api/platform/matter/controller/discover` | operator | `{timeoutMs?, vendorId?, productId?, discriminator?}` |
 | `POST /api/platform/matter/controller/commission` | operator | `{pairingCode?}` или `{passcode, discriminator?, vendorId?, productId?}`, `timeoutMs?` |
-| `POST /api/platform/matter/controller/decommission` | operator | `{id?|nodeId?, force?}` |
+| `POST /api/platform/matter/controller/decommission` | operator | `{id?|nodeId?, force?, timeoutMs?}` |
 
 Таймауты Go-прокси: `discover` — по умолчанию 15000 мс, clamp
 1000..300000; `commission` — по умолчанию 90000 мс, clamp 5000..300000;
-`decommission` — контекст 45 с. В самом sidecar `timeoutMs` также
-ограничивается 1000..300000. `vendorId`/`productId` — целые 1..65535,
+`decommission` — по умолчанию 45000 мс, clamp 5000..300000 (контекст прокси
+`timeoutMs + 5 с`). В самом sidecar `timeoutMs` также ограничивается
+1000..300000. `vendorId`/`productId` — целые 1..65535,
 `discriminator` — 0..4095. Для `commission` нужен `pairingCode` (непустая
 строка) либо `passcode` 1..99999998; для `decommission` — `id` или `nodeId`.
 `force:true` удаляет узел локально, даже если удалённое
@@ -804,10 +805,27 @@ Sidecar (`matter-sidecar/index.js`) слушает только `127.0.0.1:<RM_C
 ### Ограничения Matter-стека
 
 - **Мост**: поддерживаются типы `temperature`, `humidity`, `pressure`,
-  `illuminance`, `contact`, `switch`, `outlet`. Тип `number` не имеет
-  универсального кластера в Matter и не публикуется (попадает в `skipped`).
-  Запись доступна для `switch`/`outlet` (через `write.action` или
-  `write.device`/`write.control`) и кнопок.
+  `illuminance`, `contact`, `switch`, `outlet`, `number`. Для `number`
+  кластер выбирается по `unit`: температура (`°C`/`c`/`celsius`/`degC`,
+  `°F`/`f`/`fahrenheit`/`degF`, `K`/`kelvin`), влажность
+  (`%`, `%rh`, `rh`, `percent`, `pct`), давление (`hPa`/`mbar`, `kPa`, `Pa`,
+  `bar`, `psi`, `mmHg`, `inHg`, `atm`, `torr`), освещённость (`lux`/`lx`),
+  мощность (`W`/`kW`/`mW`/`MW`), напряжение (`V`/`mV`/`kV`), ток
+  (`A`/`mA`/`kA`), частота (`Hz`/`kHz`/`MHz`), энергия
+  (`Wh`/`kWh`/`mWh`/`MWh`), поток (`m3/h`, `m³/h`, `l/h`, `l/min`, `lpm`,
+  `l/s`, `m3/s`, `m3/min`, `gpm`, `gph`). Регистр `mW`/`MW` и `mWh`/`MWh`
+  различается: `m` — милли-, `M` — мега-, нижний регистр `mw`/`mwh`
+  трактуется как милли-. Значения пересчитываются в единицы Matter
+  (`°C×100`, `%×100`, `hPa`, лог-шкала lux, `mW`/`mV`/`mA`/`mHz`/`mWh`,
+  `10×m3/h`). Для сенсорных кластеров значения и `min`/`max` (для `number` —
+  в его `unit`) ограничиваются допустимыми диапазонами кластера; частота
+  ограничена `0..1000000 mHz` (до 1000 Гц), энергия — неотрицательная.
+  Электрические измерения публикуются через `ElectricalSensor` (device type
+  1296), поток — через `FlowSensor`; один endpoint содержит одно измерение.
+  Без `unit` или с неподдерживаемой единицей сенсор попадает в `skipped` с
+  причиной и списком поддерживаемых единиц. Запись доступна для
+  `switch`/`outlet` (через `write.action` или `write.device`/`write.control`)
+  и кнопок.
 - **Контроллер**: используется `ServerNode.peers` (`discover`, `commission`,
   `ClientNode`, `decommission`) с IP/mDNS и PASE/CASE. BLE/Thread-транспорты
   недоступны на роутере без адаптеров и не имитируются.
@@ -1118,7 +1136,8 @@ read-only статусов подсистем:
 - Сетевые утилиты (`ip`, `route`, `arp`, `ping`) могут отсутствовать в
   прошивке; API возвращает честный `available:false`/`error`/`raw`, не
   подменяя результат.
-- Ограничения Matter (тип `number`, BLE/Thread, IP/mDNS) описаны в разделе
+- Ограничения Matter (маппинг `number` по единицам, неподдерживаемые единицы,
+  BLE/Thread, IP/mDNS) описаны в разделе
   [Matter Core, Bridge и Controller](#matter-core-bridge-и-controller).
 - UI-панель работает без inline-скриптов и inline-стилей при CSP
   `default-src 'self'; img-src 'self' data:; style-src 'self'; script-src

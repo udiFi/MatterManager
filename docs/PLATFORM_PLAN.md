@@ -31,8 +31,10 @@ Matter-стека (`@matter/main` 0.18.1, Node.js 20, Go 1.22+).
 - Изучены Go daemon, web API/UI, sidecar и API `@matter/main` 0.18.1.
 - Зафиксированы ограничения Matter-стека:
   - Мост: типы `temperature`, `humidity`, `pressure`, `illuminance`,
-    `contact`, `switch`, `outlet`. Тип `number` не имеет универсального
-    кластера в Matter и честно не публикуется (сообщается в статусе).
+    `contact`, `switch`, `outlet`, `number`. `number` публикуется по единице
+    измерения (температура, влажность, давление, освещённость, мощность,
+    напряжение, ток, частота, энергия, поток); отсутствующая или
+    неподдерживаемая единица честно попадает в `skipped` с причиной.
   - Контроллер: `ServerNode.peers` (`commission`, `discover`, `ClientNode`,
     `decommission`) доступен в 0.18.1; BLE/Thread-транспорты на роутере без
     адаптеров недоступны, работа идёт через IP/mDNS и PASE/CASE.
@@ -93,8 +95,13 @@ Matter-стека (`@matter/main` 0.18.1, Node.js 20, Go 1.22+).
 - `matter.Manager`: перезапуск только при изменении параметров процесса;
   проксирование control API, `ErrNotRunning` → `503`, ошибка sidecar → `502`.
 - Matter Controller: discovery, commission (passcode+discriminator или
-  pairing code), список узлов, decommission (штатный и принудительный) через
-  `ServerNode.peers`.
+  pairing code), список узлов, decommission (штатный и принудительный,
+  `timeoutMs`) через `ServerNode.peers`.
+- `number`-сенсоры: маппинг `unit` → кластер Matter (температура, влажность,
+  давление, освещённость, мощность/напряжение/ток/частота, энергия, поток),
+  кастомные endpoint-ы `ElectricalSensor` (device type 1296) и `FlowSensor`,
+  пересчёт единиц и диапазонов, BigInt для накопленной энергии; неподдерживаемые
+  единицы пропускаются с перечнем допустимых.
 
 ### Этап 6. REST/WebSocket API и UI платформы — выполнен
 
@@ -174,7 +181,8 @@ Matter-стека (`@matter/main` 0.18.1, Node.js 20, Go 1.22+).
   `command` — строка (shell) или JSON-массив argv, `env` — `KEY=VALUE`.
 - WS: сообщение ≤ 1 МиБ, бинарные фреймы закрываются кодом `1003`, нарушения
   протокола — `1002`, ping каждые 30 с, ожидание pong 90 с.
-- Matter: `number`-сенсоры не публикуются в мост; BLE/Thread-транспорты
+- Matter: `number`-сенсоры публикуются по `unit` (неподдерживаемые единицы и
+  отсутствие `unit` — в `skipped` с причиной); BLE/Thread-транспорты
   контроллера недоступны и не имитируются; работа идёт через IP/mDNS и
   PASE/CASE. Sidecar требует Node.js 20+ и `npm install --omit=dev`.
 - Внешние процессы плагинов и действий выполняются с правами демона.

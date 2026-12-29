@@ -1038,7 +1038,8 @@ func (s *Server) handleControllerDecommission(w http.ResponseWriter, r *http.Req
 		writeError(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+	timeoutMs := timeoutFromBody(body, 45000, 5000, 300000)
+	ctx, cancel := context.WithTimeout(r.Context(), time.Duration(timeoutMs+5000)*time.Millisecond)
 	defer cancel()
 	status, result, err := s.opts.Matter.ControllerDecommission(ctx, body)
 	s.sidecarResult(w, status, result, err)

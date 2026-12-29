@@ -250,9 +250,18 @@ saving.
 ```
 
 Types: `temperature`, `humidity`, `pressure`, `illuminance`, `contact`,
-`switch`, `outlet`, `number` (`number` is shown only in the panel). `write`
-turns a Matter write/command into an action (`{"action": "guest_wifi"}`) or into
-a command for an external device relay
+`switch`, `outlet`, `number`. Numeric sensors (`number`) are published to Matter
+by their `unit`: temperature (`°C`/`°F`/`K`), humidity (`%`), pressure
+(`hPa`, `kPa`, `Pa`, `bar`, `psi`, `mmHg`, `inHg`, `atm`, `torr`), illuminance
+(`lux`/`lx`), power (`W`/`kW`/`mW`/`MW`), voltage (`V`/`mV`/`kV`), current
+(`A`/`mA`/`kA`), frequency (`Hz`/`kHz`/`MHz`), energy (`Wh`/`kWh`/`mWh`/`MWh`)
+and flow (`m3/h`, `l/h`, `l/min`, `l/s`, `m3/s`, `m3/min`, `gpm`, `gph`).
+`mW`/`MW` and `mWh`/`MWh` are case-sensitive (`m` is milli, `M` is mega;
+lowercase `mw`/`mwh` is treated as milli). A numeric sensor without a unit or
+with an unsupported unit is skipped and listed in the sidecar `skipped` status
+with the reason. `min`/`max` of a numeric sensor are interpreted in its `unit`.
+`write` turns a Matter write/command into an action
+(`{"action": "guest_wifi"}`) or into a command for an external device relay
 (`{"device": "shelly", "control": "relay0"}`); for `switch`/`outlet` it means
 on and off.
 
@@ -465,19 +474,26 @@ with hints.
   sidecar, swaps the directory and starts it again. Restoring such an archive
   requires the current `matter.storagePath` to resolve to the same directory
   that was backed up.
+- Numeric sensors (`number`) are mapped by `unit` to standard Matter clusters
+  (temperature, humidity, pressure, illuminance, electrical power/voltage/
+  current/frequency/energy, flow); unsupported units and missing `unit` are
+  skipped with a reason. One endpoint publishes one measurement; a sensor's
+  Matter device is created from its type and resolved unit. Sensor-cluster
+  readings (temperature, humidity, pressure, illuminance, flow) are converted
+  to Matter units and clamped to `min`/`max` or the cluster limits; `min`/`max`
+  for `number` are in the sensor's `unit`.
 - Limitations: Matter clusters support only the listed types; writes are
   available for `switch`/`outlet` (via `write.action` or
-  `write.device`/`write.control`) and buttons. Numeric sensors (`number`) are
-  not published to Matter.
+  `write.device`/`write.control`) and buttons.
 - **Matter Controller**: the sidecar also acts as a controller
   (`ServerNode.peers`): node list, discovery, commissioning by pairing code or
   passcode/discriminator, and decommission. The Go proxy
   `/api/platform/matter/controller/*` talks to the sidecar's local control API
   at `127.0.0.1:<matter.controlPort>` (default 8790); if the sidecar is stopped
-  it returns `503`, and a sidecar error returns `502`. BLE/Thread transports on
-  a router without adapters are not supported and are not emulated; `number`
-  sensors are not published to the bridge. See [docs/API.md](docs/API.md) for
-  details.
+  it returns `503`, and a sidecar error returns `502`. `decommission` accepts
+  an optional `timeoutMs` (default 45000 ms). BLE/Thread transports on a router
+  without adapters are not supported and are not emulated. See
+  [docs/API.md](docs/API.md) for details.
 
 ## Management platform
 
