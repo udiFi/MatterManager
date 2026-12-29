@@ -54,7 +54,8 @@ are documented in [docs/API.md](docs/API.md); the plan and results are in
 - **Actions**: shell, HTTP request, `ubus call`, Keenetic RCI, sequence.
 - **Buttons** in the panel and as momentary Matter devices.
 - **Web panel** on a separate port: dark theme, live updates over SSE, charts,
-  JSON editor, password change, Matter pairing QR.
+  JSON editor, password change, Matter pairing QR and manual code on the main
+  page.
 - **Matter bridge**: temperature/humidity/pressure/illuminance sensors, contact
   sensor, outlet/switch, buttons; **Matter Controller** — discovery, commission
   and decommission of nodes via `ServerNode.peers` (IP/mDNS, PASE/CASE).
@@ -457,8 +458,11 @@ with hints.
   pulls state from `GET /api/bridge/state` every 1.5 s and sends commands to
   `POST /api/bridge/command`. Access is allowed only from loopback and with a
   Bearer token.
-- The panel shows a QR code and a manual code; the "Open pairing" button puts
-  the bridge into commissionable mode.
+- The main page ("Overview") shows a Matter pairing card with the QR code and
+  the manual code, a copy button, the bridge status and an "Open commissioning
+  window" action. The same QR/code is duplicated in "Integrations → Matter ·
+  bridge" together with the bridge details; the "Open pairing" button puts the
+  bridge into commissionable mode.
 - The passcode is generated correctly (range 1…99999998, without forbidden
   values), and the discriminator is random.
 - `0xFFF1` / `0x8000` are test Vendor/Product IDs. A "real" device needs CSA
@@ -583,7 +587,8 @@ The menu has 8 sections (fixed order), and most sections have sub-tabs:
 1. **Overview** — a compact monitoring dashboard that answers three questions:
    is the internet working, is the router healthy, and are there issues that
    need attention. Blocks: "Router overview" + "System running" with Internet /
-   Clients / System (uptime) cards, "Resources" (CPU %, RAM %), "Internet
+   Clients / System (uptime) cards, "Matter pairing" (QR code, manual code with
+   a copy button and status), "Resources" (CPU %, RAM %), "Internet
    connection" (WAN IP, inbound/outbound traffic), "Service status" (DNS, VPN,
    HTTP Engine, Matter) and "System issues" ("No new issues" when everything is
    fine). Temperature on the main page appears only as a warning when the CPU

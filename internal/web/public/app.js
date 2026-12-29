@@ -556,6 +556,7 @@ const S = {
   audit: [],
   triggers: [],
   matter: {},
+  matterQR: null,
   devices: { devices: [], status: {} },
   deviceDraft: null,
   deviceErrors: [],
@@ -903,6 +904,7 @@ async function refresh(full) {
     jobs.push(api("/api/filters/triggers").then(d => { S.triggers = d.triggers || []; }).catch(() => {}));
     jobs.push(api("/api/matter").then(d => {
       S.matter = d;
+      ensureMatterQR();
       const st = d.status || {};
       setConn(st.state === "running" || !d.enabled ? true : false,
         !d.enabled ? "Matter выключен" : (st.state === "running" ? "Matter работает" : "Matter: " + matterStateLabel(st.state, d.enabled)));
@@ -988,6 +990,7 @@ function connectEvents() {
       } else if (S.dash) {
         S.dash.matter = { enabled: !!(S.matter && S.matter.enabled), status };
       }
+      ensureMatterQR();
     } catch (e) {}
     if (S.tab === "dashboard" || (S.tab === "integrations" && currentSub() === "matter-bridge")) requestRender();
   });
@@ -1157,6 +1160,7 @@ async function loadDashboardServices() {
   d.matterError = matter.ok ? "" : errMessage(matter.error);
   if (matter.ok && matter.value) {
     S.matter = Object.assign({}, S.matter || {}, matter.value);
+    ensureMatterQR();
   }
   d.loadedAt = Date.now();
   d.loading = false;
@@ -1378,6 +1382,7 @@ function renderDashboard() {
   </section>`;
 
   return `${hero}
+  ${renderDashboardPairing()}
   ${cards}
   <div class="dash-panels">
     ${resources}
@@ -3326,15 +3331,166 @@ function matterStateLabel(raw, enabled) {
   return labels[raw] || raw;
 }
 
+function matterPairingInfo() {
+  const m = S.matter || {};
+  const loaded = !!(S.matter && Object.keys(m).length);
+  const st = m.status || {};
+  const sidecar = st.sidecar || {};
+  const codes = sidecar.pairingCodes || {};
+  const enabled = loaded ? m.enabled !== false : true;
+  let state = st.state || "";
+  if (!loaded) state = "unknown";
+  else if (!enabled) state = "disabled";
+  else if (!state) state = sidecar.state || "unknown";
+  return {
+    m, loaded, st, sidecar, codes, enabled, state,
+    manual: codes.manualPairingCode || "",
+    qr: codes.qrPairingCode || "",
+    commissioned: !!sidecar.commissioned
+  };
+}
+
+function matterStateBadge(info) {
+  if (!info.loaded || !info.enabled) return "";
+  if (info.state === "running") return "ok";
+  if (info.state === "error") return "bad";
+  return "warn";
+}
+
+function matterQRHtml(info) {
+  if (!info.qr) {
+    let text = "QR-код появится, когда мост запустится и сгенерирует код сопряжения.";
+    if (!info.loaded) text = "Загрузка состояния Matter…";
+    else if (!info.enabled) text = "Matter выключен в конфигурации.";
+    else if (info.state === "running") text = "Код сопряжения недоступен — откройте окно сопряжения.";
+    return `<div class="qr-empty"><div class="empty">${icon("qr-code")}<span>${esc(text)}</span></div></div>`;
+  }
+  const cached = S.matterQR;
+  if (cached && cached.code === info.qr) {
+    if (cached.data) {
+      return `<div class="qr-wrap"><img alt="Matter QR-код сопряжения" src="${esc(cached.data)}" width="512" height="512"></div>`;
+    }
+    if (cached.error) {
+      return `<div class="qr-empty"><div class="empty">${icon("qr-code")}<span>Не удалось загрузить QR-код. Обновите страницу.</span></div></div>`;
+    }
+  }
+  return `<div class="qr-empty"><div class="empty">${icon("qr-code")}<span>QR-код загружается…</span></div></div>`;
+}
+
+function matterPairingCodeHtml(code) {
+  if (!code) return `<div class="pairing-empty muted small">Код сопряжения пока недоступен</div>`;
+  return `<div class="pairing-code-row">
+    <code class="pairing-code" tabindex="0" title="Ручной код сопряжения">${esc(code)}</code>
+    <button class="btn small" type="button" data-act="copy-pairing" data-copy="${esc(code)}" title="Скопировать код сопряжения" aria-label="Скопировать код сопряжения">${icon("copy")}<span>Скопировать</span></button>
+  </div>`;
+}
+
+function ensureMatterQR() {
+  const info = matterPairingInfo();
+  const code = info.qr;
+  if (!code) {
+    S.matterQR = null;
+    return;
+  }
+  if (S.matterQR && S.matterQR.code === code && S.matterQR.data) return;
+  if (S.matterQR && S.matterQR.loading === code) return;
+  S.matterQR = { code: "", loading: code, data: "" };
+  (async () => {
+    try {
+      const headers = { "X-Requested-With": "router-matter" };
+      const authToken = storedAuthToken();
+      if (authToken) headers["X-Auth-Token"] = authToken;
+      const res = await fetch("/api/matter/qr.svg", { credentials: "same-origin", headers });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const svg = await res.text();
+      if (!/^\s*<svg[\s>]/i.test(svg)) throw new Error("некорректный SVG");
+      const data = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+      if (S.matterQR && S.matterQR.loading === code) S.matterQR = { code, data };
+    } catch (e) {
+      if (S.matterQR && S.matterQR.loading === code) S.matterQR = { code, data: "", error: true };
+    }
+    if (S.tab === "dashboard" || (S.tab === "integrations" && currentSub() === "matter-bridge")) requestRender();
+  })();
+}
+
+function renderDashboardPairing() {
+  const info = matterPairingInfo();
+  const stateLabel = !info.loaded ? "проверка…" : matterStateLabel(info.state, info.enabled);
+  const badges = `<span class="badge ${matterStateBadge(info)}">Matter: ${esc(stateLabel)}</span>${info.commissioned ? `<span class="badge ok">сопряжён</span>` : ""}`;
+  const head = `<div class="dash-card-head dash-pairing-head">
+      <h3>${icon("qr-code")}<span>Подключение к Matter</span></h3>
+      <div class="dash-pairing-badges">${badges}</div>
+    </div>`;
+  const actions = primary => `<div class="dash-pairing-actions">
+      ${primary || ""}
+      <button class="btn small" type="button" data-act="open-matter">${icon("sliders-horizontal")}<span>Matter-мост</span></button>
+    </div>`;
+
+  if (info.loaded && !info.enabled) {
+    return `<section class="card dash-pairing">
+      ${head}
+      <p class="dash-pairing-lead">Matter-мост выключен в конфигурации. Включите <code>matter.enabled</code> и перезапустите демон, чтобы появился код сопряжения.</p>
+      ${actions("")}
+    </section>`;
+  }
+  if (info.loaded && (info.state === "error" || info.state === "stopped")) {
+    const err = info.st.lastError || "";
+    const text = info.state === "stopped"
+      ? "Matter-мост остановлен." + (err ? " " + err : "")
+      : "Matter-мост не запустился: " + (err || "ошибка sidecar");
+    return `<section class="card dash-pairing">
+      ${head}
+      <p class="dash-pairing-lead">${esc(text)}</p>
+      ${actions(`<button class="btn small primary" type="button" data-act="matter-restart">${icon("refresh-cw")}<span>Перезапустить мост</span></button>`)}
+    </section>`;
+  }
+
+  const running = info.loaded && info.enabled && info.state === "running";
+  const qr = matterQRHtml(info);
+  const code = info.manual
+    ? matterPairingCodeHtml(info.manual)
+    : `<div class="pairing-empty muted small">${!info.loaded ? "Загрузка кода сопряжения…" : (running ? "Код ещё не сформирован — откройте окно сопряжения." : "Код появится, когда мост запустится.")}</div>`;
+  const lead = !info.loaded
+    ? `Проверяем состояние Matter…`
+    : running
+      ? `Откройте приложение <strong>Matter</strong> (Apple Home, Google Home, Alexa), выберите «Добавить устройство» и отсканируйте QR-код или введите ручной код.`
+      : info.state === "starting"
+        ? `Matter-мост запускается. Код сопряжения появится автоматически, как только sidecar будет готов.`
+        : `Matter-мост ещё не готов. Код сопряжения появится автоматически, когда мост запустится.`;
+  const commissionedNote = info.commissioned
+    ? `<p class="dash-pairing-hint">Мост уже сопряжён с Matter. Код можно использовать для добавления в другой контроллер (Multi-Admin) или открыть окно сопряжения заново.</p>`
+    : "";
+  const primary = running
+    ? `<button class="btn small primary" type="button" data-act="matter-commission" title="Сделать мост доступным для сопряжения и обновить код">${icon("qr-code")}<span>Открыть окно сопряжения</span></button>`
+    : "";
+  return `<section class="card dash-pairing">
+    ${head}
+    <div class="dash-pairing-body">
+      <div class="dash-pairing-qr">
+        ${qr}
+        <div class="dash-pairing-qr-cap">${!info.loaded ? "Загрузка…" : (running && info.qr ? "Наведите камеру приложения Matter" : "QR-код сопряжения")}</div>
+      </div>
+      <div class="dash-pairing-info">
+        <p class="dash-pairing-lead">${lead}</p>
+        <div>
+          <div class="pairing-label">Ручной код сопряжения</div>
+          ${code}
+        </div>
+        ${commissionedNote}
+        <p class="dash-pairing-hint">Телефон и роутер должны быть в одной сети; нужны IPv6 и mDNS (UDP 5353).</p>
+        ${actions(primary)}
+      </div>
+    </div>
+  </section>`;
+}
+
 function renderMatter() {
   const m = S.matter || {};
   const cfg = m.config || {};
   const st = m.status || {};
-  const sidecar = st.sidecar || {};
-  const codes = sidecar.pairingCodes || {};
-  const rawState = st.state || (m.enabled ? "unknown" : "disabled");
-  const state = matterStateLabel(rawState, m.enabled);
-  const badge = rawState === "running" ? "ok" : (rawState === "error" ? "bad" : "");
+  const info = matterPairingInfo();
+  const state = matterStateLabel(info.state, info.enabled);
+  const badge = matterStateBadge(info);
   const writeLabel = w => {
     if (!w) return "";
     if (w.action) return w.action;
@@ -3350,9 +3506,10 @@ function renderMatter() {
     </tr>`).join("") || `<tr><td colspan="5"><div class="empty">Нет привязок</div></td></tr>`;
 
   const exposedButtons = (S.config.buttons || []).filter(b => b.exposeToMatter);
-  const qr = codes.qrPairingCode
-    ? `<div class="qr-wrap"><img alt="Matter QR" src="/api/matter/qr.svg?ts=${Date.now()}"></div>`
-    : `<div class="qr-empty"><div class="empty">${icon("qr-code")}<span>QR-код появится, когда sidecar запустится и сгенерирует код сопряжения.</span></div></div>`;
+  const qr = matterQRHtml(info);
+  const manual = info.manual
+    ? matterPairingCodeHtml(info.manual)
+    : `<div class="pairing-empty muted small">${info.state === "running" ? "Код недоступен — откройте окно сопряжения." : "Код появится после запуска моста."}</div>`;
 
   return `
   <header class="page-head">
@@ -3370,7 +3527,7 @@ function renderMatter() {
     <div class="card">
       <div class="card-head"><h3>${icon("activity")}<span>Состояние</span></h3></div>
       <div class="metric"><div class="value">${esc(state)}</div>
-        <div class="label"><span class="badge ${badge}">${m.enabled ? "включён" : "выключен"}</span>
+        <div class="label"><span class="badge ${badge}">${info.enabled ? "включён" : "выключен"}</span>
           ${st.pid ? `<span class="badge">pid ${st.pid}</span>` : ""}
           ${st.uptimeSec ? `<span class="badge">${esc(duration(st.uptimeSec))}</span>` : ""}</div></div>
       <dl class="kv chart-box">
@@ -3382,10 +3539,13 @@ function renderMatter() {
       </dl>
     </div>
     <div class="card">
-      <div class="card-head"><h3>${icon("qr-code")}<span>Код сопряжения</span></h3></div>
-      ${qr}
-      <div>
-        <div class="pairing">${esc(codes.manualPairingCode || "— — — — —")}<small>Ручной код</small></div>
+      <div class="card-head"><h3>${icon("qr-code")}<span>Код сопряжения</span>${info.commissioned ? `<span class="badge ok">сопряжён</span>` : ""}</h3></div>
+      <div class="matter-pairing">
+        ${qr}
+        <div class="matter-pairing-code">
+          <div class="pairing-label">Ручной код</div>
+          ${manual}
+        </div>
         <p class="muted small chart-box">Отсканируйте QR в приложении Matter (Apple Home, Google Home, Alexa) или введите код вручную. Телефон и роутер должны быть в одной сети, IPv6 и mDNS (UDP 5353) — доступны.</p>
       </div>
     </div>
@@ -3719,7 +3879,7 @@ async function onViewClick(ev) {
   }
 
   if (act === "matter-refresh") {
-    try { S.matter = await api("/api/matter"); render(); } catch (e) { toast(e.message, "bad"); }
+    try { S.matter = await api("/api/matter"); ensureMatterQR(); render(); } catch (e) { toast(e.message, "bad"); }
     return;
   }
   if (act === "matter-restart") {
@@ -3727,18 +3887,34 @@ async function onViewClick(ev) {
     try { await api("/api/matter/restart", { method: "POST", body: {} }); toast("Мост перезапускается", "ok"); }
     catch (e) { toast(e.message, "bad"); }
     finally { setTimeout(() => { el.disabled = false; }, 1500); }
-    setTimeout(async () => { try { S.matter = await api("/api/matter"); render(); } catch (e) {} }, 4000);
+    setTimeout(async () => {
+      try { S.matter = await api("/api/matter"); ensureMatterQR(); render(); } catch (e) {}
+    }, 4000);
     return;
   }
   if (act === "matter-commission") {
     el.disabled = true;
     toast("Открываю окно сопряжения…");
     try {
-      const res = await api("/api/matter/commission", { method: "POST", body: {} });
-      toast("Сопряжение открыто: " + JSON.stringify(res.result && (res.result.manualPairingCode || res.result.ok || "ok")), "ok");
+      await api("/api/matter/commission", { method: "POST", body: {} });
+      try { S.matter = await api("/api/matter"); ensureMatterQR(); } catch (e) {}
+      render({ keepFocus: true });
+      const info = matterPairingInfo();
+      toast(info.manual ? "Окно сопряжения открыто · код " + info.manual : "Окно сопряжения открыто", "ok");
     } catch (e) {
       toast("Не удалось: " + e.message, "bad");
     } finally { el.disabled = false; }
+    return;
+  }
+  if (act === "copy-pairing") {
+    const code = el.dataset.copy || "";
+    if (!code) return;
+    const ok = await copyText(code);
+    toast(ok ? "Код сопряжения скопирован" : "Не удалось скопировать — выделите код вручную", ok ? "ok" : "bad");
+    return;
+  }
+  if (act === "open-matter") {
+    selectTab("integrations", "matter-bridge");
     return;
   }
 

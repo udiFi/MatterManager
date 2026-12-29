@@ -1650,6 +1650,71 @@ tbody tr.sel {
   color: var(--muted);
 }
 
+.pairing-label {
+  margin-bottom: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.pairing-code-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.pairing-code {
+  display: inline-block;
+  padding: 8px 12px;
+  font-family: var(--font-mono);
+  font-size: clamp(22px, 3.2vw, 32px);
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: 0.08em;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  overflow-wrap: anywhere;
+  user-select: all;
+  cursor: text;
+}
+
+.pairing-code:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.pairing-empty {
+  padding: 8px 0;
+}
+
+.matter-pairing {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: stretch;
+  min-width: 0;
+}
+
+.matter-pairing > .qr-wrap,
+.matter-pairing > .qr-empty {
+  align-self: center;
+}
+
+.matter-pairing .pairing-code-row {
+  justify-content: center;
+}
+
+.matter-pairing .pairing-code {
+  font-size: 22px;
+}
+
 /* ---------------------------------------------------------------- themes --- */
 
 .theme-choices {
@@ -4180,6 +4245,106 @@ pre.last-output.is-error {
   overflow-wrap: anywhere;
 }
 
+/* Pairing card on the main dashboard: the QR and manual code are the primary
+   action, so they sit above the secondary status cards. */
+.dash-pairing {
+  gap: 16px;
+  padding: 20px 24px;
+}
+
+.dash-pairing-head {
+  align-items: center;
+}
+
+.dash-pairing .dash-card-head h3 {
+  font-size: 15px;
+  color: var(--text);
+}
+
+.dash-pairing-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.dash-pairing-body {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 24px;
+  align-items: center;
+}
+
+.dash-pairing-qr {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.dash-pairing-qr .qr-wrap {
+  padding: 12px;
+}
+
+.dash-pairing-qr .qr-wrap img {
+  max-width: 196px;
+}
+
+.dash-pairing-qr .qr-empty {
+  display: grid;
+  place-items: center;
+  width: 220px;
+  min-height: 220px;
+  padding: 16px;
+}
+
+.dash-pairing-qr .qr-empty .empty {
+  padding: 0;
+}
+
+.dash-pairing-qr-cap {
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--muted);
+  text-align: center;
+}
+
+.dash-pairing-info {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.dash-pairing-lead {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.dash-pairing-hint {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.dash-pairing .pairing-code {
+  font-size: clamp(24px, 3.6vw, 34px);
+}
+
+.dash-pairing-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+}
+
 .dash-panels {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -4462,6 +4627,16 @@ progress.dash-meter.is-high::-moz-progress-bar {
   .dash-hero-side {
     align-items: flex-start;
   }
+
+  .dash-pairing-body {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+
+  .dash-pairing-qr {
+    justify-self: center;
+    width: 100%;
+  }
 }
 
 @media (max-width: 640px) {
@@ -4475,7 +4650,12 @@ progress.dash-meter.is-high::-moz-progress-bar {
   }
 
   .dash-problems,
-  .dash-panel {
+  .dash-panel,
+  .dash-pairing {
     padding: 16px;
+  }
+
+  .dash-pairing .pairing-code {
+    font-size: 24px;
   }
 }

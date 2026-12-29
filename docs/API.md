@@ -1105,6 +1105,14 @@ read-only статусов подсистем:
   (`router.system.uptime`), нагрузка (`router.system.cpuload`,
   `router.system.mem_used_pct`), предупреждение о перегреве при
   `router.system.temperature_c >= 75` (температура не выводится, если норма);
+- карточка «Подключение к Matter» — `GET /api/matter`: статус моста и sidecar,
+  `pairingCodes.manualPairingCode` с кнопкой копирования, QR через
+  `GET /api/matter/qr.svg` (SVG загружается `fetch` с `X-Auth-Token`/cookie и
+  кешируется до смены `qrPairingCode`, чтобы не перерисовывать QR на каждом
+  обновлении), кнопки «Открыть окно сопряжения» (`POST /api/matter/commission`),
+  «Перезапустить мост» (`POST /api/matter/restart`) и переход в «Интеграции →
+  Matter · мост»; при выключенном мосте, ошибке или остановке выводится
+  пояснение и доступные действия;
 - «Состояние служб»: DNS — `GET /api/platform/network/dns` (`servers`), VPN —
   интерфейсы `wg*/tun*/tap*/ppp*/ovpn*/tailscale*` из
   `GET /api/platform/network/interfaces`, HTTP Engine —
