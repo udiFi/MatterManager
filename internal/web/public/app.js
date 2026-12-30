@@ -3377,11 +3377,17 @@ function matterQRHtml(info) {
   return `<div class="qr-empty"><div class="empty">${icon("qr-code")}<span>QR-код загружается…</span></div></div>`;
 }
 
+function pairingCodeDisplay(code) {
+  const raw = String(code || "");
+  if (/^\d{11}$/.test(raw)) return raw.slice(0, 4) + "-" + raw.slice(4, 7) + "-" + raw.slice(7);
+  return raw;
+}
+
 function matterPairingCodeHtml(code) {
   if (!code) return `<div class="pairing-empty muted small">Код сопряжения пока недоступен</div>`;
   return `<div class="pairing-code-row">
-    <code class="pairing-code" tabindex="0" title="Ручной код сопряжения">${esc(code)}</code>
-    <button class="btn small icon-only pairing-copy" type="button" data-act="copy-pairing" data-copy="${esc(code)}" title="Скопировать код сопряжения" aria-label="Скопировать код сопряжения">${icon("copy")}</button>
+    <code class="pairing-code" tabindex="0" title="Ручной код сопряжения">${esc(pairingCodeDisplay(code))}</code>
+    <button class="btn small pairing-copy" type="button" data-act="copy-pairing" data-copy="${esc(code)}" title="Скопировать код сопряжения" aria-label="Скопировать код сопряжения">${icon("copy")}<span>Скопировать</span></button>
   </div>`;
 }
 
@@ -3429,7 +3435,7 @@ function renderDashboardPairing() {
     </div>`;
   const actions = primary => `<div class="dash-pairing-actions">
       ${primary || ""}
-      <button class="btn small" type="button" data-act="open-matter">${icon("sliders-horizontal")}<span>Matter-мост</span></button>
+      <button class="btn small" type="button" data-act="open-matter">${icon("sliders-horizontal")}<span>Настройки моста</span></button>
     </div>`;
 
   if (info.loaded && !info.enabled) {
@@ -3454,8 +3460,11 @@ function renderDashboardPairing() {
   const running = info.loaded && info.enabled && info.state === "running";
   const qr = matterQRHtml(info);
   const code = info.manual
-    ? matterPairingCodeHtml(info.manual)
+    ? `<code class="pairing-code dash-pairing-code" tabindex="0" title="Ручной код сопряжения">${esc(pairingCodeDisplay(info.manual))}</code>`
     : `<div class="pairing-empty muted small">${!info.loaded ? "Загрузка кода сопряжения…" : (running ? "Код ещё не сформирован — откройте окно сопряжения." : "Код появится, когда мост запустится.")}</div>`;
+  const copyBtn = info.manual
+    ? `<button class="btn small ghost dash-pairing-copy" type="button" data-act="copy-pairing" data-copy="${esc(info.manual)}" title="Скопировать код сопряжения" aria-label="Скопировать код сопряжения">${icon("copy")}<span>Копировать</span></button>`
+    : "";
   const lead = !info.loaded
     ? `Проверяем состояние Matter…`
     : info.state === "starting"
@@ -3472,7 +3481,7 @@ function renderDashboardPairing() {
     ? `<p class="dash-pairing-note">${icon("circle-check")}<span>Мост уже сопряжён с Matter. Код пригодится для добавления в другой контроллер (Multi-Admin) или повторного открытия окна сопряжения.</span></p>`
     : "";
   const primary = running
-    ? `<button class="btn small primary" type="button" data-act="matter-commission" title="Сделать мост доступным для сопряжения и обновить код">${icon("qr-code")}<span>Открыть окно сопряжения</span></button>`
+    ? `<button class="btn small primary" type="button" data-act="matter-commission" title="Открыть окно сопряжения и обновить код">${icon("qr-code")}<span>Открыть сопряжение</span></button>`
     : "";
   return `<section class="card dash-pairing">
     <div class="dash-pairing-qr">
@@ -3487,7 +3496,10 @@ function renderDashboardPairing() {
         ${commissionedNote}
       </div>
       <div class="dash-pairing-code-panel">
-        <div class="pairing-label">Ручной код сопряжения</div>
+        <div class="dash-pairing-code-head">
+          <div class="pairing-label">Ручной код сопряжения</div>
+          ${copyBtn}
+        </div>
         ${code}
         ${actions(primary)}
       </div>
