@@ -173,7 +173,7 @@ const SUBTABS = {
     { id: "backups", label: "Бэкапы", icon: "database", kind: "platform", section: "backups" },
     { id: "plugins", label: "Плагины", icon: "code-2", kind: "platform", section: "plugins" },
     { id: "security", label: "Безопасность", icon: "shield-check", kind: "platform", section: "security" },
-    { id: "events", label: "События WebSocket", icon: "terminal", kind: "platform", section: "events" },
+    { id: "events", label: "WebSocket", icon: "terminal", kind: "platform", section: "events" },
     { id: "overview", label: "Обзор платформы", icon: "layout-dashboard", kind: "platform", section: "overview" }
   ]
 };
@@ -1497,13 +1497,16 @@ function renderTopics() {
   return `
   <header class="page-head">
     <div class="page-head-main">
+      <h2>Темы состояния</h2>
       <p class="page-sub">Все темы, собранные с роутера. Нажмите на строку, чтобы увидеть историю.</p>
+    </div>
+    <div class="page-actions">
+      <button class="btn small" type="button" data-act="collect">${icon("refresh-cw")}<span>Опросить сейчас</span></button>
     </div>
   </header>
   <div class="toolbar">
     <label class="search-wrap">${icon("search")}<input class="search" type="text" id="topic-search" placeholder="Поиск по теме…" aria-label="Поиск по теме" value="${esc(S.search)}"></label>
     <span class="badge">${filtered.length} из ${topics.length}</span>
-    <button class="btn small" data-act="collect">${icon("refresh-cw")}<span>Опросить сейчас</span></button>
   </div>
   <div class="split">
     <div class="card flush scroll">
@@ -2531,6 +2534,7 @@ function renderDevices() {
   return `
   <header class="page-head">
     <div class="page-head-main">
+      <h2>Устройства</h2>
       <p class="page-sub">Свои датчики, реле и розетки: HTTP-опрос и управление, разбор JSON или текста, значения в общих темах и в Matter.</p>
     </div>
     <div class="page-actions">
@@ -2782,6 +2786,7 @@ function renderButtons() {
   return `
   <header class="page-head">
     <div class="page-head-main">
+      <h2>Действия</h2>
       <p class="page-sub">Кнопки и действия из конфигурации: запуск вручную, команды, результаты и журнал выполнения.</p>
     </div>
     <div class="page-actions">
@@ -3307,7 +3312,11 @@ function renderFilters() {
   return `
   <header class="page-head">
     <div class="page-head-main">
+      <h2>Фильтры</h2>
       <p class="page-sub">Правила реагируют на изменения тем: удержание, пауза, последовательность действий.</p>
+    </div>
+    <div class="page-actions">
+      <button class="btn small" type="button" data-act="reload-state">${icon("rotate-cw")}<span>Обновить</span></button>
     </div>
   </header>
   <div class="grid cols-2">
@@ -3537,6 +3546,7 @@ function renderMatter() {
   return `
   <header class="page-head">
     <div class="page-head-main">
+      <h2>Matter · мост</h2>
       <p class="page-sub">Мост отдаёт состояние роутера как стандартные Matter-устройства.</p>
     </div>
     <div class="page-actions">
@@ -3619,6 +3629,7 @@ function renderSettings() {
   return `
   <header class="page-head">
     <div class="page-head-main">
+      <h2>Настройки</h2>
       <p class="page-sub">Конфигурация хранится в <code>${esc(S.configPath || "config/config.json")}</code>. Секреты при сохранении не перезаписываются пустыми значениями.</p>
     </div>
     <div class="page-actions">

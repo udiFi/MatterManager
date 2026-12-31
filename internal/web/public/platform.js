@@ -1312,7 +1312,7 @@
   }
 
   function renderDevices() {
-    const head = sectionHead("Устройства и шаблоны", "Device Manager: настроенные устройства, комнаты и переиспользуемые шаблоны устройств.",
+    const head = sectionHead("Устройства, комнаты и шаблоны", "Device Manager: настроенные устройства, комнаты и переиспользуемые шаблоны устройств.",
       (canOperate() ? btn("plus", "Новое устройство", "device-new", "primary") : "") + btn("refresh-cw", "Обновить", "reload", "ghost"));
     const d = P.data.devices;
     if (!d) return `${head}${secError("devices")}${loadingNote()}`;
@@ -2192,7 +2192,7 @@
   }
 
   function renderMatter() {
-    const head = sectionHead("Matter", "Matter Core, Bridge и Controller: конфигурация, состояние sidecar, опубликованные endpoints/buttons и контроллер узлов.",
+    const head = sectionHead("Matter · контроллер", "Matter Core, Bridge и Controller: конфигурация, состояние sidecar, опубликованные endpoints/buttons и контроллер узлов.",
       btn("refresh-cw", "Обновить", "reload", "ghost"));
     const m = P.data.matter;
     if (!m) return `${head}${secError("matter")}${loadingNote()}`;
@@ -2227,8 +2227,8 @@
         ["Matter версия", sc.matterVersion || "—"],
         ["Обновлено", sc.updatedAt ? fmtTime(sc.updatedAt) + " (" + fmtAgo(sc.updatedAt) + ")" : "—"],
         ["Bridge commissioned", okBadge(!!sc.commissioned, "да", "нет"), true],
-        ["Manual pairing code", codes.manualPairingCode || "—"],
-        ["QR pairing code", codes.qrPairingCode || "—"],
+        ["Manual pairing code", codes.manualPairingCode ? `<code>${esc(codes.manualPairingCode)}</code>` : "—", true],
+        ["QR pairing code", codes.qrPairingCode ? `<code>${esc(codes.qrPairingCode)}</code>` : "—", true],
         ["Endpoints опубликовано", sc.endpoints != null ? String(sc.endpoints) : "—"],
         ["Buttons опубликовано", sc.buttons != null ? String(sc.buttons) : "—"],
         ["Контроллер: узлов / commissioned", (ctrl.nodes != null ? ctrl.nodes : "—") + " / " + (Array.isArray(ctrl.commissioned) ? ctrl.commissioned.length : (ctrl.commissioned != null ? ctrl.commissioned : "—"))],

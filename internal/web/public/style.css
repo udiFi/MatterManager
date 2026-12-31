@@ -1197,7 +1197,7 @@ form[data-form] .btn {
 
 .stat-row {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
   gap: 16px;
   padding: 16px;
   background: var(--surface-2);
@@ -4007,7 +4007,7 @@ pre.last-output.is-error {
 .subtabs {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
 }
 
 .subtab {
@@ -4015,7 +4015,7 @@ pre.last-output.is-error {
   align-items: center;
   gap: 6px;
   min-height: 32px;
-  padding: 5px 12px;
+  padding: 5px 11px;
   border: 1px solid var(--border);
   border-radius: 999px;
   background: var(--surface);

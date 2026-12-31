@@ -611,7 +611,7 @@ The menu has 8 sections (fixed order), and most sections have sub-tabs:
 7. **Tools** — "Diagnostics" (health, system, logs, self-test, report, and a
    "Temperature and power" card: CPU and case temperature, supply voltage, CPU
    temperature history and statistics), "Backups", "Plugins", "Security" (API
-   keys and log), "WebSocket events" and "Platform overview" (14 subsystems).
+   keys and log), "WebSocket" and "Platform overview" (14 subsystems).
 8. **Settings** — password change, UI theme, quick settings, full JSON editor.
 
 Mutation buttons are hidden according to role (`viewer` can only read,

@@ -454,9 +454,28 @@ button.pf-kpi:focus-visible {
 
 .pf-split {
   display: grid;
-  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
   align-items: start;
+}
+
+.pf-split .kv {
+  grid-template-columns: fit-content(40%) minmax(0, 1fr);
+}
+
+.pf-split .kv dt {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.pf-split .kv dd {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.pf-split .kv code {
+  font-size: 11.5px;
+  padding: 1px 5px;
 }
 
 .pf-table-small {
